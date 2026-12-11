@@ -24,6 +24,20 @@ public class UserProfile {
 
     private String phone;
 
+    private String country;
+
+    private String state;
+
+    private String city;
+
+    private String area;
+
+    private Double latitude;
+
+    private Double longitude;
+
+    private Instant locationUpdatedAt;
+
     @Column(nullable = false)
     private Instant createdAt;
 
@@ -58,6 +72,23 @@ public class UserProfile {
         }
     }
 
+    public void updatePreferredLocation(
+            String country,
+            String state,
+            String city,
+            String area,
+            Double latitude,
+            Double longitude
+    ) {
+        this.country = country;
+        this.state = state;
+        this.city = city;
+        this.area = area;
+        this.latitude = latitude;
+        this.longitude = longitude;
+        this.locationUpdatedAt = Instant.now();
+    }
+
     public Long getId() {
         return id;
     }
@@ -80,6 +111,34 @@ public class UserProfile {
 
     public String getPhone() {
         return phone;
+    }
+
+    public String getCountry() {
+        return country;
+    }
+
+    public String getState() {
+        return state;
+    }
+
+    public String getCity() {
+        return city;
+    }
+
+    public String getArea() {
+        return area;
+    }
+
+    public Double getLatitude() {
+        return latitude;
+    }
+
+    public Double getLongitude() {
+        return longitude;
+    }
+
+    public Instant getLocationUpdatedAt() {
+        return locationUpdatedAt;
     }
 
     public Instant getCreatedAt() {

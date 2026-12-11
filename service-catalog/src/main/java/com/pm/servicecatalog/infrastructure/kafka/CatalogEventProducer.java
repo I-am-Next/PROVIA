@@ -29,10 +29,9 @@ public class CatalogEventProducer {
             String aggregateId,
             byte[] payload
     ) {
-        validateEvent(eventType, aggregateId, payload);
-
-        return kafkaTemplate.send(
+        return publish(
                 CatalogTopics.CATEGORY_EVENTS,
+                eventType,
                 aggregateId,
                 payload
         );
@@ -44,13 +43,65 @@ public class CatalogEventProducer {
             String aggregateId,
             byte[] payload
     ) {
-        validateEvent(eventType, aggregateId, payload);
-
-        return kafkaTemplate.send(
+        return publish(
                 CatalogTopics.SERVICE_ITEM_EVENTS,
+                eventType,
                 aggregateId,
                 payload
         );
+    }
+
+    public CompletableFuture<SendResult<String, byte[]>>
+    publishSkillEvent(
+            String eventType,
+            String aggregateId,
+            byte[] payload
+    ) {
+        return publish(
+                CatalogTopics.SKILL_EVENTS,
+                eventType,
+                aggregateId,
+                payload
+        );
+    }
+
+    public CompletableFuture<SendResult<String, byte[]>>
+    publishSkillServiceMappingEvent(
+            String eventType,
+            String aggregateId,
+            byte[] payload
+    ) {
+        return publish(
+                CatalogTopics.SKILL_SERVICE_MAPPING_EVENTS,
+                eventType,
+                aggregateId,
+                payload
+        );
+    }
+
+    public CompletableFuture<SendResult<String, byte[]>>
+    publishProviderSkillProposalReviewedEvent(
+            String eventType,
+            String aggregateId,
+            byte[] payload
+    ) {
+        return publish(
+                CatalogTopics.PROVIDER_SKILL_PROPOSAL_REVIEWED,
+                eventType,
+                aggregateId,
+                payload
+        );
+    }
+
+    private CompletableFuture<SendResult<String, byte[]>> publish(
+            String topic,
+            String eventType,
+            String aggregateId,
+            byte[] payload
+    ) {
+        validateEvent(eventType, aggregateId, payload);
+
+        return kafkaTemplate.send(topic, aggregateId, payload);
     }
 
     private void validateEvent(
@@ -93,22 +144,13 @@ public class CatalogEventProducer {
 
             if (typeNode == null
                     || !typeNode.isTextual()
-                    || typeNode.asText().isBlank()) {
+                    || !eventType.equals(typeNode.asText())) {
                 throw new IllegalArgumentException(
-                        "Catalog event envelope must contain a valid type"
+                        "Outbox event type does not match envelope type"
                 );
             }
 
-            if (!eventType.equals(typeNode.asText())) {
-                throw new IllegalArgumentException(
-                        "Outbox event type does not match envelope type. "
-                                + "outboxType=" + eventType
-                                + ", envelopeType=" + typeNode.asText()
-                );
-            }
-
-            if (versionNode == null
-                    || !versionNode.canConvertToInt()) {
+            if (versionNode == null || !versionNode.canConvertToInt()) {
                 throw new IllegalArgumentException(
                         "Catalog event envelope must contain a valid version"
                 );
@@ -120,12 +162,12 @@ public class CatalogEventProducer {
                 );
             }
 
-        } catch (IllegalArgumentException ex) {
-            throw ex;
-        } catch (Exception ex) {
+        } catch (IllegalArgumentException exception) {
+            throw exception;
+        } catch (Exception exception) {
             throw new IllegalArgumentException(
                     "Unable to parse catalog event envelope",
-                    ex
+                    exception
             );
         }
     }

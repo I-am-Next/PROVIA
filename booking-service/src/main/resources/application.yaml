@@ -64,6 +64,9 @@ jwt:
 internal:
   service-key: ${INTERNAL_SERVICE_KEY}
 
+user-service:
+  url: ${USER_SERVICE_URL:http://localhost:4003}
+
 logging:
   level:
     org.springframework.security: ${SPRING_SECURITY_LOG_LEVEL:INFO}

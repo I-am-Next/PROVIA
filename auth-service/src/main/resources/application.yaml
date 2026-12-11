@@ -17,21 +17,57 @@ spring:
   jpa:
     hibernate:
       ddl-auto: validate
-    show-sql: true
+    show-sql: false
     properties:
       hibernate:
-        format_sql: true
+        format_sql: false
 
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      provider-role-group-id: auth-service-provider-role-grant
 
   data:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
 
+auth:
+  google:
+    client-id: ${GOOGLE_OIDC_CLIENT_ID:}
+
+  email-verification:
+    encryption-key: ${AUTH_EMAIL_VERIFICATION_ENCRYPTION_KEY}
+    token-expiry-hours: ${AUTH_EMAIL_VERIFICATION_TOKEN_EXPIRY_HOURS:24}
+    resend-cooldown-seconds: ${AUTH_EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS:60}
+
+  password-reset:
+    token-expiry-minutes: ${AUTH_PASSWORD_RESET_TOKEN_EXPIRY_MINUTES:30}
+    request-cooldown-seconds: ${AUTH_PASSWORD_RESET_REQUEST_COOLDOWN_SECONDS:60}
+    max-requests-per-hour: ${AUTH_PASSWORD_RESET_MAX_REQUESTS_PER_HOUR:5}
+    max-attempts-per-token: ${AUTH_PASSWORD_RESET_MAX_ATTEMPTS_PER_TOKEN:5}
+
+  password-reset-encryption:
+    encryption-key: ${AUTH_PASSWORD_RESET_ENCRYPTION_KEY}
+
+  kafka:
+    topics:
+      user-email-verification: ${AUTH_USER_EMAIL_VERIFICATION_TOPIC:user-email-verification}
+      user-password-reset: ${AUTH_USER_PASSWORD_RESET_TOPIC:user-password-reset}
+
+outbox:
+  publisher:
+    fixed-delay: ${OUTBOX_PUBLISHER_DELAY:1000}
+
 jwt:
   secret: ${JWT_SECRET}
+  refresh-token-expiration: ${JWT_REFRESH_TOKEN_EXPIRATION:P7D}
+  issuer: ${JWT_ISSUER:provia-auth-service}
+  audience: ${JWT_AUDIENCE:provia-api}
+
+internal:
+  auth:
+    admin-service-secret: ${INTERNAL_AUTH_ADMIN_SERVICE_SECRET}
 
 server:
   port: 4002
@@ -39,6 +75,11 @@ server:
 logging:
   level:
     root: INFO
-    com.pm.authservice: DEBUG
-    org.springframework.security: DEBUG
-    org.springframework.web: DEBUG
+    org.springframework.kafka: DEBUG
+    org.springframework.kafka.listener: TRACE
+    org.apache.kafka.clients.consumer: INFO
+    org.apache.kafka.clients: INFO
+    org.springframework.orm.jpa: DEBUG
+    org.hibernate.SQL: DEBUG
+    org.hibernate.orm.jdbc.bind: TRACE
+    com.pm.notificationservice: DEBUG

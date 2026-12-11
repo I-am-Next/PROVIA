@@ -1,3 +1,4 @@
+
 package com.pm.providerservice.repository;
 
 import com.pm.providerservice.domain.ProviderService;
@@ -10,6 +11,10 @@ public interface ProviderServiceRepository
         extends JpaRepository<ProviderService, UUID> {
 
     List<ProviderService> findByProviderProfileIdOrderByCreatedAtDesc(
+            UUID providerProfileId
+    );
+
+    List<ProviderService> findByProviderProfileIdAndActiveTrueOrderByCreatedAtDesc(
             UUID providerProfileId
     );
 

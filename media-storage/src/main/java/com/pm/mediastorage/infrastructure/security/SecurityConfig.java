@@ -2,6 +2,7 @@ package com.pm.mediastorage.infrastructure.security;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -18,9 +19,7 @@ public class SecurityConfig {
     public SecurityConfig(
             JwtAuthenticationFilter jwtAuthenticationFilter
     ) {
-
-        this.jwtAuthenticationFilter =
-                jwtAuthenticationFilter;
+        this.jwtAuthenticationFilter = jwtAuthenticationFilter;
     }
 
     @Bean
@@ -29,9 +28,7 @@ public class SecurityConfig {
     ) throws Exception {
 
         http
-                .csrf(
-                        AbstractHttpConfigurer::disable
-                )
+                .csrf(AbstractHttpConfigurer::disable)
 
                 .sessionManagement(session ->
                         session.sessionCreationPolicy(
@@ -41,24 +38,20 @@ public class SecurityConfig {
 
                 .authorizeHttpRequests(auth -> auth
 
-                        /*
-                         * Public portfolio gallery.
-                         */
                         .requestMatchers(
+                                "/internal/admin/media/**"
+                        ).permitAll()
+
+                        .requestMatchers(
+                                HttpMethod.GET,
                                 "/api/v1/media/public/owners/*/portfolio"
                         ).permitAll()
 
-                        /*
-                         * Public media content.
-                         */
                         .requestMatchers(
+                                HttpMethod.GET,
                                 "/api/v1/media/*/content"
                         ).permitAll()
 
-                        /*
-                         * Upload, delete and metadata
-                         * operations require authentication.
-                         */
                         .requestMatchers(
                                 "/api/v1/media/**"
                         ).authenticated()

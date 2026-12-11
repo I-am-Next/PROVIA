@@ -7,6 +7,8 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 import java.time.LocalDateTime;
+import java.util.HashSet;
+import java.util.List;
 import java.util.UUID;
 
 public record CreateBookingRequest(
@@ -18,10 +20,16 @@ public record CreateBookingRequest(
         @NotNull(message = "Address is required")
         BookingAddressRequest address,
 
-        @Size(max = 1000, message = "Description must not exceed 1000 characters")
+        @Size(
+                max = 1000,
+                message = "Description must not exceed 1000 characters"
+        )
         String description,
 
-        @Size(max = 1000, message = "Notes must not exceed 1000 characters")
+        @Size(
+                max = 1000,
+                message = "Notes must not exceed 1000 characters"
+        )
         String notes,
 
         @NotNull(message = "Scheduled start is required")
@@ -30,17 +38,29 @@ public record CreateBookingRequest(
 
         @NotNull(message = "Scheduled end is required")
         @Future(message = "Scheduled end must be in the future")
-        LocalDateTime scheduledEnd
+        LocalDateTime scheduledEnd,
+
+        @Size(max = 10, message = "Maximum 10 booking photos allowed")
+        List<@NotNull UUID> mediaAttachmentIds
 
 ) {
 
     @AssertTrue(message = "Scheduled end must be after scheduled start")
     public boolean isScheduleValid() {
-
         if (scheduledStart == null || scheduledEnd == null) {
             return true;
         }
 
         return scheduledEnd.isAfter(scheduledStart);
+    }
+
+    @AssertTrue(message = "Media attachment IDs must be unique")
+    public boolean areMediaIdsUnique() {
+        if (mediaAttachmentIds == null) {
+            return true;
+        }
+
+        return mediaAttachmentIds.size()
+                == new HashSet<>(mediaAttachmentIds).size();
     }
 }

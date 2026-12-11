@@ -7,6 +7,7 @@ import com.pm.searchservice.api.mapper.ProviderSearchMapper;
 import com.pm.searchservice.domain.model.ProviderSearchDocument;
 import com.pm.searchservice.domain.model.SearchResult;
 import com.pm.searchservice.domain.ports.in.SearchProvidersUseCase;
+
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -27,10 +28,6 @@ public class ProviderSearchController {
         this.searchProvidersUseCase = searchProvidersUseCase;
         this.providerSearchMapper = providerSearchMapper;
     }
-
-    // =========================================================
-    // SEARCH PROVIDERS
-    // =========================================================
 
     @GetMapping
     public ResponseEntity<ProviderSearchPageResponse> searchProviders(
@@ -59,6 +56,18 @@ public class ProviderSearchController {
             @RequestParam(required = false)
             Boolean active,
 
+            @RequestParam(required = false)
+            String city,
+
+            @RequestParam(required = false)
+            String state,
+
+            @RequestParam(required = false)
+            String country,
+
+            @RequestParam(required = false)
+            String countryCode,
+
             @RequestParam(required = false, defaultValue = "0")
             Integer page,
 
@@ -79,13 +88,16 @@ public class ProviderSearchController {
                         minRating,
                         verified,
                         active,
+                        city,
+                        state,
+                        country,
+                        countryCode,
                         page,
                         size,
                         sort
                 );
 
-        var criteria =
-                providerSearchMapper.toCriteria(request);
+        var criteria = providerSearchMapper.toCriteria(request);
 
         SearchResult<ProviderSearchDocument> result =
                 searchProvidersUseCase.searchProviders(criteria);
@@ -95,21 +107,14 @@ public class ProviderSearchController {
         );
     }
 
-    // =========================================================
-    // GET PROVIDER
-    // =========================================================
-
     @GetMapping("/{providerId}")
     public ResponseEntity<ProviderSearchResponse> getProvider(
             @PathVariable UUID providerId
     ) {
-
         return searchProvidersUseCase
                 .getProvider(providerId)
                 .map(providerSearchMapper::toResponse)
                 .map(ResponseEntity::ok)
-                .orElseGet(
-                        () -> ResponseEntity.notFound().build()
-                );
+                .orElseGet(() -> ResponseEntity.notFound().build());
     }
 }

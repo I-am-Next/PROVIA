@@ -1,9 +1,8 @@
 package com.pm.providerservice.application.service;
 
-import com.pm.providerservice.api.dto.OwnerProviderProfileResponse;
-import com.pm.providerservice.api.dto.ProviderProfileCreateRequest;
-import com.pm.providerservice.api.dto.ProviderProfileUpdateRequest;
-import com.pm.providerservice.api.dto.PublicProviderProfileResponse;
+import com.pm.providerservice.api.dto.*;
+import com.pm.providerservice.api.dto.request.UpdateProviderAvailabilityRequest;
+import com.pm.providerservice.api.dto.response.ProviderAvailabilityResponse;
 import org.springframework.security.oauth2.jwt.Jwt;
 
 import java.util.List;
@@ -11,9 +10,7 @@ import java.util.UUID;
 
 public interface ProviderProfileService {
 
-    OwnerProviderProfileResponse getMyProfile(
-            Jwt jwt
-    );
+    OwnerProviderProfileResponse getMyProfile(Jwt jwt);
 
     OwnerProviderProfileResponse createMyProfile(
             Jwt jwt,
@@ -27,7 +24,7 @@ public interface ProviderProfileService {
 
     OwnerProviderProfileResponse updateProfileDetails(
             Jwt jwt,
-            ProviderProfileUpdateRequest request
+            ProviderProfileDetailsUpdateRequest request
     );
 
     OwnerProviderProfileResponse updateProfilePhoto(
@@ -39,7 +36,29 @@ public interface ProviderProfileService {
             String category
     );
 
-    PublicProviderProfileResponse getProvider(
-            UUID id
+    PublicProviderProfileResponse getProvider(UUID id);
+
+    MediaGalleryResponse getPublicPortfolio(
+            UUID providerProfileId,
+            int page,
+            int size
+    );
+
+    OwnerProviderProfileResponse updateIdentity(
+            Jwt jwt,
+            ProviderIdentityUpdateRequest request
+    );
+
+    ProviderReviewsResponse getPublicReviews(
+            UUID providerProfileId,
+            int page,
+            int size
+    );
+
+    ProviderAvailabilityResponse getMyAvailability(Jwt jwt);
+
+    ProviderAvailabilityResponse updateMyAvailability(
+            Jwt jwt,
+            UpdateProviderAvailabilityRequest request
     );
 }

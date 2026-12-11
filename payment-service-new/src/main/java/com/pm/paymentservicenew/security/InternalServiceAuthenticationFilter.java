@@ -1,3 +1,4 @@
+
 package com.pm.paymentservicenew.security;
 
 import jakarta.servlet.FilterChain;
@@ -26,13 +27,24 @@ public class InternalServiceAuthenticationFilter
     private static final String INTERNAL_SERVICE_PRINCIPAL =
             "internal-service";
 
-    private final String internalServiceKey;
+    private final byte[] internalServiceKeyBytes;
 
     public InternalServiceAuthenticationFilter(
-            @Value("${internal.service-key}")
-            String internalServiceKey
+            @Value("${internal.service-key}") String internalServiceKey
     ) {
-        this.internalServiceKey = internalServiceKey;
+        if (internalServiceKey == null || internalServiceKey.isBlank()) {
+            throw new IllegalStateException(
+                    "INTERNAL_SERVICE_KEY must be configured."
+            );
+        }
+
+        this.internalServiceKeyBytes =
+                internalServiceKey.getBytes(StandardCharsets.UTF_8);
+    }
+
+    @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        return !request.getServletPath().startsWith("/api/internal/");
     }
 
     @Override
@@ -42,17 +54,16 @@ public class InternalServiceAuthenticationFilter
             FilterChain filterChain
     ) throws ServletException, IOException {
 
-        if (!request.getRequestURI().startsWith("/api/internal/")) {
-            filterChain.doFilter(request, response);
-            return;
-        }
+        String suppliedKey = request.getHeader(INTERNAL_SERVICE_HEADER);
 
-        String providedKey =
-                request.getHeader(INTERNAL_SERVICE_HEADER);
+        if (!isValidKey(suppliedKey)) {
+            SecurityContextHolder.clearContext();
 
-        if (providedKey == null || !isValidKey(providedKey)) {
             response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+            response.setCharacterEncoding(StandardCharsets.UTF_8.name());
             response.setContentType("application/json");
+            response.setHeader("Cache-Control", "no-store");
+
             response.getWriter().write(
                     """
                     {
@@ -61,10 +72,11 @@ public class InternalServiceAuthenticationFilter
                     }
                     """
             );
+
             return;
         }
 
-        UsernamePasswordAuthenticationToken authentication =
+        var authentication =
                 new UsernamePasswordAuthenticationToken(
                         INTERNAL_SERVICE_PRINCIPAL,
                         null,
@@ -75,23 +87,20 @@ public class InternalServiceAuthenticationFilter
                         )
                 );
 
-        SecurityContextHolder
-                .getContext()
+        SecurityContextHolder.getContext()
                 .setAuthentication(authentication);
 
         filterChain.doFilter(request, response);
     }
 
-    private boolean isValidKey(String providedKey) {
-
-        if (internalServiceKey == null
-                || internalServiceKey.isBlank()) {
+    private boolean isValidKey(String suppliedKey) {
+        if (suppliedKey == null || suppliedKey.isBlank()) {
             return false;
         }
 
         return MessageDigest.isEqual(
-                internalServiceKey.getBytes(StandardCharsets.UTF_8),
-                providedKey.getBytes(StandardCharsets.UTF_8)
+                internalServiceKeyBytes,
+                suppliedKey.getBytes(StandardCharsets.UTF_8)
         );
     }
 }

@@ -6,14 +6,17 @@ import com.pm.contracts.provider.ProviderServiceUpdatedEvent;
 import com.pm.providerservice.api.dto.request.CreateProviderServiceRequest;
 import com.pm.providerservice.api.dto.request.UpdateProviderServiceRequest;
 import com.pm.providerservice.api.dto.response.ProviderServiceDetailsResponse;
+import com.pm.providerservice.api.dto.response.ProviderServiceEligibilityResponse;
 import com.pm.providerservice.api.dto.response.ProviderServiceResponse;
 import com.pm.providerservice.application.ports.OutboxDomainEventPublisher;
 import com.pm.providerservice.application.mapper.ProviderServiceEventMapper;
+import com.pm.providerservice.application.service.ProviderServiceEligibilityService;
 import com.pm.providerservice.client.CatalogClient;
 import com.pm.providerservice.client.dto.ApiResponse;
 import com.pm.providerservice.client.dto.CatalogServiceItemResponse;
 import com.pm.providerservice.domain.ProviderProfile;
 import com.pm.providerservice.domain.ProviderService;
+import com.pm.providerservice.domain.ProviderVerificationStatus;
 import com.pm.providerservice.exception.CatalogLookupException;
 import com.pm.providerservice.exception.DuplicateProviderServiceException;
 import com.pm.providerservice.exception.ProviderProfileNotFoundException;
@@ -21,6 +24,7 @@ import com.pm.providerservice.exception.ProviderServiceNotFoundException;
 import com.pm.providerservice.exception.ProviderServiceOwnershipException;
 import com.pm.providerservice.repository.ProviderProfileRepository;
 import com.pm.providerservice.repository.ProviderServiceRepository;
+import com.pm.providerservice.repository.ProviderVerificationRepository;
 import feign.FeignException;
 import jakarta.transaction.Transactional;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -39,19 +43,25 @@ public class ProviderServiceServiceImpl
     private final CatalogClient catalogClient;
     private final ProviderServiceEventMapper eventMapper;
     private final OutboxDomainEventPublisher outboxDomainEventPublisher;
+    private final ProviderVerificationRepository verificationRepository;
+    private final ProviderServiceEligibilityService eligibilityService;
 
     public ProviderServiceServiceImpl(
             ProviderServiceRepository repository,
             ProviderProfileRepository profileRepository,
             CatalogClient catalogClient,
             ProviderServiceEventMapper eventMapper,
-            OutboxDomainEventPublisher outboxDomainEventPublisher
+            OutboxDomainEventPublisher outboxDomainEventPublisher,
+            ProviderVerificationRepository verificationRepository,
+            ProviderServiceEligibilityService eligibilityService
     ) {
         this.repository = repository;
         this.profileRepository = profileRepository;
         this.catalogClient = catalogClient;
         this.eventMapper = eventMapper;
         this.outboxDomainEventPublisher = outboxDomainEventPublisher;
+        this.verificationRepository = verificationRepository;
+        this.eligibilityService = eligibilityService;
     }
 
     // =========================================================
@@ -71,16 +81,13 @@ public class ProviderServiceServiceImpl
                                 ProviderProfileNotFoundException::new
                         );
 
-        getCatalogService(
-                request.serviceItemId()
-        );
+        getCatalogService(request.serviceItemId());
 
         boolean alreadyExists =
-                repository
-                        .existsByProviderProfileIdAndServiceItemId(
-                                profile.getId(),
-                                request.serviceItemId()
-                        );
+                repository.existsByProviderProfileIdAndServiceItemId(
+                        profile.getId(),
+                        request.serviceItemId()
+                );
 
         if (alreadyExists) {
             throw new DuplicateProviderServiceException();
@@ -90,11 +97,11 @@ public class ProviderServiceServiceImpl
                 new ProviderService(
                         profile.getId(),
                         request.serviceItemId(),
-                        request.price()
+                        request.price(),
+                        request.serviceMode()
                 );
 
-        ProviderService saved =
-                repository.save(service);
+        ProviderService saved = repository.save(service);
 
         ProviderServiceCreatedEvent event =
                 eventMapper.toCreatedEvent(saved);
@@ -116,16 +123,14 @@ public class ProviderServiceServiceImpl
     ) {
 
         ProviderService service =
-                getOwnedService(
-                        jwt,
-                        serviceId
-                );
+                getOwnedService(jwt, serviceId);
 
         if (request.price() != null) {
+            service.updatePrice(request.price());
+        }
 
-            service.updatePrice(
-                    request.price()
-            );
+        if (request.serviceMode() != null) {
+            service.updateServiceMode(request.serviceMode());
         }
 
         ProviderServiceUpdatedEvent event =
@@ -147,10 +152,7 @@ public class ProviderServiceServiceImpl
     ) {
 
         ProviderService service =
-                getOwnedService(
-                        jwt,
-                        serviceId
-                );
+                getOwnedService(jwt, serviceId);
 
         ProviderServiceDeletedEvent event =
                 eventMapper.toDeletedEvent(service);
@@ -171,10 +173,7 @@ public class ProviderServiceServiceImpl
     ) {
 
         ProviderService service =
-                getOwnedService(
-                        jwt,
-                        serviceId
-                );
+                getOwnedService(jwt, serviceId);
 
         service.toggle();
 
@@ -188,6 +187,7 @@ public class ProviderServiceServiceImpl
 
     // =========================================================
     // GET MY SERVICES
+    // Dashboard: return active AND inactive services.
     // =========================================================
 
     @Override
@@ -212,7 +212,8 @@ public class ProviderServiceServiceImpl
     }
 
     // =========================================================
-    // GET PROVIDER SERVICES
+    // GET PUBLIC PROVIDER SERVICES
+    // Public profile: return ACTIVE services only.
     // =========================================================
 
     @Override
@@ -221,7 +222,7 @@ public class ProviderServiceServiceImpl
     ) {
 
         return repository
-                .findByProviderProfileIdOrderByCreatedAtDesc(
+                .findByProviderProfileIdAndActiveTrueOrderByCreatedAtDesc(
                         providerProfileId
                 )
                 .stream()
@@ -231,48 +232,85 @@ public class ProviderServiceServiceImpl
 
     // =========================================================
     // GET SERVICE DETAILS
+    // Public details: inactive services are not available.
     // =========================================================
 
+
     @Override
-    public ProviderServiceDetailsResponse getService(
-            UUID id
-    ) {
+    public ProviderServiceDetailsResponse getService(UUID id) {
 
-        ProviderService service =
-                repository
-                        .findById(id)
-                        .orElseThrow(
-                                () -> new ProviderServiceNotFoundException(id)
-                        );
+        ProviderService service = repository.findById(id)
+                .orElseThrow(
+                        () -> new ProviderServiceNotFoundException(id)
+                );
 
-        ProviderProfile profile =
-                profileRepository
-                        .findById(
-                                service.getProviderProfileId()
-                        )
-                        .orElseThrow(
-                                ProviderProfileNotFoundException::new
-                        );
+        ProviderProfile profile = profileRepository
+                .findById(service.getProviderProfileId())
+                .orElseThrow(ProviderProfileNotFoundException::new);
 
         CatalogServiceItemResponse catalog =
-                getCatalogService(
+                getCatalogService(service.getServiceItemId());
+
+        /*
+         * The latest verification record is authoritative.
+         * Do not rely on the legacy profile.verified boolean
+         * when a verification record exists.
+         */
+        String verificationStatus =
+                verificationRepository
+                        .findFirstByProviderProfile_IdOrderBySubmittedAtDesc(
+                                profile.getId()
+                        )
+                        .map(verification -> verification.getStatus().name())
+                        .orElse(
+                                profile.isVerified()
+                                        ? ProviderVerificationStatus.VERIFIED.name()
+                                        : "PENDING_REVIEW"
+                        );
+
+        ProviderServiceEligibilityResponse eligibility =
+                eligibilityService.checkEligibility(
+                        profile.getId(),
                         service.getServiceItemId()
                 );
+
+        String reason = eligibility.reason();
+
+        if ("SUSPENDED".equals(verificationStatus)) {
+            reason = "Provider identity verification is suspended during an investigation";
+        } else if (!"VERIFIED".equals(verificationStatus)) {
+            reason = "Provider identity verification is not approved";
+        } else if (!profile.isAccountActive()) {
+            reason = "Provider account is deactivated";
+        } else if (!service.isActive()) {
+            reason = "Provider service is inactive";
+        }
 
         return new ProviderServiceDetailsResponse(
                 service.getId(),
                 service.getProviderProfileId(),
-                UUID.fromString(
-                        profile.getAuthUserId()
-                ),
+                UUID.fromString(profile.getAuthUserId()),
                 service.getServiceItemId(),
                 catalog.name(),
                 catalog.description(),
                 catalog.categoryName(),
                 service.getPrice(),
-                service.isActive()
+                service.isActive(),
+                service.getServiceMode(),
+                profile.isAcceptingBookings(),
+
+                verificationStatus,
+                profile.isAccountActive(),
+
+                eligibility.qualificationConfigured(),
+                eligibility.qualificationRule(),
+                eligibility.requiredSkillIds(),
+                eligibility.verifiedRequiredSkillIds(),
+                eligibility.missingSkillIds(),
+                reason
         );
     }
+
 
     // =========================================================
     // GET OWNED SERVICE
@@ -299,9 +337,7 @@ public class ProviderServiceServiceImpl
                                 )
                         );
 
-        if (!service.getProviderProfileId()
-                .equals(profile.getId())) {
-
+        if (!service.getProviderProfileId().equals(profile.getId())) {
             throw new ProviderServiceOwnershipException();
         }
 
@@ -317,9 +353,7 @@ public class ProviderServiceServiceImpl
     ) {
 
         CatalogServiceItemResponse catalog =
-                getCatalogService(
-                        service.getServiceItemId()
-                );
+                getCatalogService(service.getServiceItemId());
 
         return new ProviderServiceResponse(
                 service.getId(),
@@ -330,7 +364,8 @@ public class ProviderServiceServiceImpl
                 catalog.categoryName(),
                 service.getPrice(),
                 service.isActive(),
-                service.getCreatedAt()
+                service.getCreatedAt(),
+                service.getServiceMode()
         );
     }
 
@@ -345,13 +380,9 @@ public class ProviderServiceServiceImpl
         try {
 
             ApiResponse<CatalogServiceItemResponse> response =
-                    catalogClient.getServiceById(
-                            serviceItemId
-                    );
+                    catalogClient.getServiceById(serviceItemId);
 
-            if (!response.success()
-                    || response.data() == null) {
-
+            if (!response.success() || response.data() == null) {
                 throw new CatalogLookupException(
                         "Catalog service returned empty response"
                 );
@@ -362,8 +393,7 @@ public class ProviderServiceServiceImpl
         } catch (FeignException.NotFound ex) {
 
             throw new CatalogLookupException(
-                    "Catalog service item not found: "
-                            + serviceItemId
+                    "Catalog service item not found: " + serviceItemId
             );
 
         } catch (FeignException.Forbidden ex) {

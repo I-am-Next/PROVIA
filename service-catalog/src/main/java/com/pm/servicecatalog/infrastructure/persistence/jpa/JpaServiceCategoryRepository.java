@@ -16,7 +16,7 @@ public interface JpaServiceCategoryRepository
             UUID id
     );
 
-    List<ServiceCategory> findByActiveTrue();
+    List<ServiceCategory> findByActiveTrueOrderByNameAsc();
 
     List<ServiceCategory> findAllByIdInAndActiveTrue(
             List<UUID> ids

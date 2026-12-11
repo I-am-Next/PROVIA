@@ -1,9 +1,8 @@
 package com.pm.providerservice.controller;
 
-import com.pm.providerservice.api.dto.OwnerProviderProfileResponse;
-import com.pm.providerservice.api.dto.ProviderProfileCreateRequest;
-import com.pm.providerservice.api.dto.ProviderProfileUpdateRequest;
-import com.pm.providerservice.api.dto.PublicProviderProfileResponse;
+import com.pm.providerservice.api.dto.*;
+import com.pm.providerservice.api.dto.request.UpdateProviderAvailabilityRequest;
+import com.pm.providerservice.api.dto.response.ProviderAvailabilityResponse;
 import com.pm.providerservice.application.service.ProviderProfileService;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
@@ -32,10 +31,7 @@ public class ProviderProfileController {
             @Valid @RequestBody ProviderProfileCreateRequest request
     ) {
         return ResponseEntity.ok(
-                providerProfileService.createMyProfile(
-                        jwt,
-                        request
-                )
+                providerProfileService.createMyProfile(jwt, request)
         );
     }
 
@@ -54,23 +50,27 @@ public class ProviderProfileController {
             @Valid @RequestBody ProviderProfileUpdateRequest request
     ) {
         return ResponseEntity.ok(
-                providerProfileService.updateMyProfile(
-                        jwt,
-                        request
-                )
+                providerProfileService.updateMyProfile(jwt, request)
         );
     }
 
     @PatchMapping("/details")
     public ResponseEntity<OwnerProviderProfileResponse> updateProfileDetails(
             @AuthenticationPrincipal Jwt jwt,
-            @Valid @RequestBody ProviderProfileUpdateRequest request
+            @Valid @RequestBody ProviderProfileDetailsUpdateRequest request
     ) {
         return ResponseEntity.ok(
-                providerProfileService.updateProfileDetails(
-                        jwt,
-                        request
-                )
+                providerProfileService.updateProfileDetails(jwt, request)
+        );
+    }
+
+    @PatchMapping("/identity")
+    public ResponseEntity<OwnerProviderProfileResponse> updateIdentity(
+            @AuthenticationPrincipal Jwt jwt,
+            @Valid @RequestBody ProviderIdentityUpdateRequest request
+    ) {
+        return ResponseEntity.ok(
+                providerProfileService.updateIdentity(jwt, request)
         );
     }
 
@@ -80,10 +80,7 @@ public class ProviderProfileController {
             @RequestParam UUID mediaId
     ) {
         return ResponseEntity.ok(
-                providerProfileService.updateProfilePhoto(
-                        jwt,
-                        mediaId
-                )
+                providerProfileService.updateProfilePhoto(jwt, mediaId)
         );
     }
 
@@ -93,9 +90,7 @@ public class ProviderProfileController {
             @RequestParam(required = false) String category
     ) {
         return ResponseEntity.ok(
-                providerProfileService.getPublicProvidersByCategory(
-                        category
-                )
+                providerProfileService.getPublicProvidersByCategory(category)
         );
     }
 
@@ -107,4 +102,59 @@ public class ProviderProfileController {
                 providerProfileService.getProvider(id)
         );
     }
+
+    @GetMapping("/public/{id}/portfolio")
+    public ResponseEntity<MediaGalleryResponse> getPublicPortfolio(
+            @PathVariable UUID id,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "24") int size
+    ) {
+        return ResponseEntity.ok(
+                providerProfileService.getPublicPortfolio(
+                        id,
+                        page,
+                        size
+                )
+        );
+    }
+
+    @GetMapping("/public/{id}/reviews")
+    public ResponseEntity<ProviderReviewsResponse> getPublicReviews(
+            @PathVariable UUID id,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size
+    ) {
+        return ResponseEntity.ok(
+                providerProfileService.getPublicReviews(
+                        id,
+                        page,
+                        size
+                )
+        );
+    }
+
+    @GetMapping("/availability")
+    public ResponseEntity<ProviderAvailabilityResponse> getMyAvailability(
+            @AuthenticationPrincipal Jwt jwt
+    ) {
+        return ResponseEntity.ok(
+                providerProfileService.getMyAvailability(jwt)
+        );
+    }
+
+    @PatchMapping("/availability")
+    public ResponseEntity<ProviderAvailabilityResponse> updateMyAvailability(
+            @AuthenticationPrincipal Jwt jwt,
+            @Valid @RequestBody UpdateProviderAvailabilityRequest request
+    ) {
+        return ResponseEntity.ok(
+                providerProfileService.updateMyAvailability(
+                        jwt,
+                        request
+                )
+        );
+    }
+
+
+
 }

@@ -5,9 +5,12 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.Collections;
-import java.util.Objects;
+import java.util.HexFormat;
 
 @Service
 public class RedisRateLimiterService {
@@ -17,14 +20,9 @@ public class RedisRateLimiterService {
     private static final Duration DEFAULT_WINDOW =
             Duration.ofMinutes(1);
 
-    /*
-     * Atomically increments the request counter and ensures
-     * the counter has an expiry.
-     *
-     * A new counter receives the configured expiry.
-     * An existing counter without an expiry is repaired.
-     * An existing counter with an expiry keeps its current window.
-     */
+    private static final String REDIS_KEY_PREFIX =
+            "provia:gateway:rate-limit:";
+
     private static final DefaultRedisScript<Long> RATE_LIMIT_SCRIPT =
             new DefaultRedisScript<>(
                     """
@@ -49,10 +47,11 @@ public class RedisRateLimiterService {
     }
 
     /**
-     * Checks the default application rate limit:
-     * 60 requests per minute per key.
+     * Default application limit:
+     * 60 requests per minute per identity key.
      */
     public Mono<Boolean> isAllowed(String key) {
+
         return isAllowed(
                 key,
                 DEFAULT_MAX_REQUESTS,
@@ -61,16 +60,18 @@ public class RedisRateLimiterService {
     }
 
     /**
-     * Checks a configurable rate limit using Redis.
+     * Atomically increments a Redis counter and checks
+     * whether the supplied identity remains within its limit.
      *
-     * Redis increments and expiry management execute atomically
-     * through the Lua script.
+     * Redis failures are propagated. The caller must not
+     * silently treat a Redis failure as permission to proceed.
      */
     public Mono<Boolean> isAllowed(
             String key,
             int maxRequests,
             Duration window
     ) {
+
         if (key == null || key.isBlank()) {
             return Mono.error(
                     new IllegalArgumentException(
@@ -124,18 +125,22 @@ public class RedisRateLimiterService {
             );
         }
 
-        String redisKey =
-                "rate_limit:"
-                        + key
-                        + ":"
-                        + maxRequests
-                        + ":"
-                        + windowMillis;
+        final String redisKey;
+
+        try {
+            redisKey = buildRedisKey(
+                    key,
+                    maxRequests,
+                    windowMillis
+            );
+        } catch (IllegalStateException exception) {
+            return Mono.error(exception);
+        }
 
         return redisTemplate.execute(
                         RATE_LIMIT_SCRIPT,
                         Collections.singletonList(redisKey),
-                        String.valueOf(windowMillis)
+                        Long.toString(windowMillis)
                 )
                 .next()
                 .map(count -> count <= maxRequests)
@@ -146,5 +151,39 @@ public class RedisRateLimiterService {
                                 )
                         )
                 );
+    }
+
+    private String buildRedisKey(
+            String identityKey,
+            int maxRequests,
+            long windowMillis
+    ) {
+
+        return REDIS_KEY_PREFIX
+                + maxRequests
+                + ":"
+                + windowMillis
+                + ":"
+                + sha256(identityKey);
+    }
+
+    private String sha256(String value) {
+
+        try {
+            MessageDigest digest =
+                    MessageDigest.getInstance("SHA-256");
+
+            byte[] hash = digest.digest(
+                    value.getBytes(StandardCharsets.UTF_8)
+            );
+
+            return HexFormat.of().formatHex(hash);
+
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException(
+                    "SHA-256 is not available",
+                    exception
+            );
+        }
     }
 }

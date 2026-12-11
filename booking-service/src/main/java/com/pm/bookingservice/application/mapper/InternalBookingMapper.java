@@ -10,19 +10,12 @@ public class InternalBookingMapper {
     public InternalBookingResponse toResponse(Booking booking) {
 
         return new InternalBookingResponse(
-
                 booking.getId(),
-
                 booking.getUserId(),
-
                 booking.getProviderUserId(),
-
                 booking.getPrice(),
-
-                booking.getStatus()
-
+                booking.getStatus(),
+                booking.getMediaAttachmentIds()
         );
-
     }
-
 }

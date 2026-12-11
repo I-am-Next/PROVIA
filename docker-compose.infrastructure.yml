@@ -1,5 +1,24 @@
 services:
   # ------------------------------------------
+  # ADMIN DATABASE
+  # ------------------------------------------
+  admin-db:
+    image: postgres:16
+    container_name: admin-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${ADMIN_DB_NAME:-admin_db}
+      POSTGRES_USER: ${ADMIN_DB_USERNAME:-admin_user}
+      POSTGRES_PASSWORD: ${ADMIN_DB_PASSWORD:?ADMIN_DB_PASSWORD must be set}
+    ports:
+      - "5444:5432"
+    volumes:
+      - admin-db-data:/var/lib/postgresql/data
+    networks:
+      - backend-network
+
+
+  # ------------------------------------------
   # AUTH DATABASE
   # ------------------------------------------
   auth-db:
@@ -298,6 +317,7 @@ volumes:
   media-db-data:
   elasticsearch-data:
   minio-data:
+  admin-db-data:
 
 
 # ==========================================

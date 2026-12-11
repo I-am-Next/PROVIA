@@ -2,6 +2,7 @@ package com.pm.paymentservicenew.security;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -14,11 +15,13 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
-    private final InternalServiceAuthenticationFilter internalServiceAuthenticationFilter;
+    private final InternalServiceAuthenticationFilter
+            internalServiceAuthenticationFilter;
 
     public SecurityConfig(
             JwtAuthenticationFilter jwtAuthenticationFilter,
-            InternalServiceAuthenticationFilter internalServiceAuthenticationFilter
+            InternalServiceAuthenticationFilter
+                    internalServiceAuthenticationFilter
     ) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
         this.internalServiceAuthenticationFilter =
@@ -41,34 +44,29 @@ public class SecurityConfig {
 
                 .authorizeHttpRequests(auth -> auth
 
-                        /*
-                         * Public endpoints
-                         */
                         .requestMatchers(
+                                HttpMethod.POST,
                                 "/api/webhooks/paystack"
                         ).permitAll()
 
                         /*
-                         * Internal service-to-service endpoints
-                         *
-                         * These requests must be authenticated
-                         * by InternalServiceAuthenticationFilter.
+                         * Internal operations require the dedicated
+                         * internal-service identity, not just any JWT.
                          */
-                        .requestMatchers(
-                                "/api/internal/**"
-                        ).authenticated()
+                        .requestMatchers("/api/internal/**")
+                        .hasRole("INTERNAL_SERVICE")
 
                         /*
-                         * Everything else requires authentication
+                         * All customer/provider payment operations
+                         * require a valid authenticated user.
                          */
                         .anyRequest().authenticated()
                 )
 
                 /*
-                 * Both custom filters are positioned relative to
-                 * Spring Security's registered filter.
-                 *
-                 * Internal authentication runs first.
+                 * Both filters run before username/password authentication.
+                 * Each filter is restricted to its own URL space through
+                 * shouldNotFilter().
                  */
                 .addFilterBefore(
                         internalServiceAuthenticationFilter,

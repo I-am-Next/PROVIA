@@ -1,3 +1,4 @@
+
 package com.pm.bookingservice.application.dto.request;
 
 import jakarta.validation.ConstraintViolation;
@@ -9,6 +10,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
@@ -50,7 +52,8 @@ class CreateBookingRequestTest {
                 "Repair kitchen sink",
                 "Customer notes",
                 futureStart(),
-                futureEnd()
+                futureEnd(),
+                List.of()
         );
 
         Set<ConstraintViolation<CreateBookingRequest>> violations =
@@ -72,7 +75,8 @@ class CreateBookingRequestTest {
                 "Repair kitchen sink",
                 null,
                 futureStart(),
-                futureEnd()
+                futureEnd(),
+                List.of()
         );
 
         Set<ConstraintViolation<CreateBookingRequest>> violations =
@@ -104,7 +108,8 @@ class CreateBookingRequestTest {
                 "Repair kitchen sink",
                 null,
                 futureStart(),
-                futureEnd()
+                futureEnd(),
+                List.of()
         );
 
         Set<ConstraintViolation<CreateBookingRequest>> violations =
@@ -138,7 +143,8 @@ class CreateBookingRequestTest {
                 null,
                 null,
                 null,
-                futureEnd()
+                futureEnd(),
+                List.of()
         );
 
         Set<ConstraintViolation<CreateBookingRequest>> violations =
@@ -160,7 +166,8 @@ class CreateBookingRequestTest {
                 null,
                 null,
                 LocalDateTime.now().minusHours(1),
-                futureEnd()
+                futureEnd(),
+                List.of()
         );
 
         Set<ConstraintViolation<CreateBookingRequest>> violations =
@@ -182,7 +189,8 @@ class CreateBookingRequestTest {
                 null,
                 null,
                 futureStart(),
-                null
+                null,
+                List.of()
         );
 
         Set<ConstraintViolation<CreateBookingRequest>> violations =
@@ -204,7 +212,8 @@ class CreateBookingRequestTest {
                 null,
                 null,
                 futureStart(),
-                LocalDateTime.now().minusHours(1)
+                LocalDateTime.now().minusHours(1),
+                List.of()
         );
 
         Set<ConstraintViolation<CreateBookingRequest>> violations =
@@ -229,7 +238,8 @@ class CreateBookingRequestTest {
                 null,
                 null,
                 start,
-                end
+                end,
+                List.of()
         );
 
         Set<ConstraintViolation<CreateBookingRequest>> violations =
@@ -254,7 +264,8 @@ class CreateBookingRequestTest {
                 null,
                 null,
                 scheduledTime,
-                scheduledTime
+                scheduledTime,
+                List.of()
         );
 
         Set<ConstraintViolation<CreateBookingRequest>> violations =
@@ -276,7 +287,8 @@ class CreateBookingRequestTest {
                 null,
                 null,
                 futureStart(),
-                futureEnd()
+                futureEnd(),
+                List.of()
         );
 
         Set<ConstraintViolation<CreateBookingRequest>> violations =
@@ -302,7 +314,8 @@ class CreateBookingRequestTest {
                 description,
                 null,
                 futureStart(),
-                futureEnd()
+                futureEnd(),
+                List.of()
         );
 
         Set<ConstraintViolation<CreateBookingRequest>> violations =
@@ -326,7 +339,8 @@ class CreateBookingRequestTest {
                 description,
                 null,
                 futureStart(),
-                futureEnd()
+                futureEnd(),
+                List.of()
         );
 
         Set<ConstraintViolation<CreateBookingRequest>> violations =
@@ -352,7 +366,8 @@ class CreateBookingRequestTest {
                 null,
                 notes,
                 futureStart(),
-                futureEnd()
+                futureEnd(),
+                List.of()
         );
 
         Set<ConstraintViolation<CreateBookingRequest>> violations =
@@ -376,7 +391,8 @@ class CreateBookingRequestTest {
                 null,
                 notes,
                 futureStart(),
-                futureEnd()
+                futureEnd(),
+                List.of()
         );
 
         Set<ConstraintViolation<CreateBookingRequest>> violations =
@@ -406,7 +422,8 @@ class CreateBookingRequestTest {
                 null,
                 null,
                 start,
-                end
+                end,
+                List.of()
         );
 
         Set<ConstraintViolation<CreateBookingRequest>> violations =
@@ -433,7 +450,8 @@ class CreateBookingRequestTest {
                 "Repair kitchen sink",
                 "Customer notes",
                 start,
-                end
+                end,
+                List.of()
         );
     }
 
@@ -450,12 +468,10 @@ class CreateBookingRequestTest {
     }
 
     private static LocalDateTime futureStart() {
-
         return LocalDateTime.now().plusDays(2);
     }
 
     private static LocalDateTime futureEnd() {
-
         return LocalDateTime.now().plusDays(2).plusHours(2);
     }
 

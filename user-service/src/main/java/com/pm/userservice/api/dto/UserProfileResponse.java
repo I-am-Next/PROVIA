@@ -11,12 +11,17 @@ public record UserProfileResponse(
         String firstName,
         String lastName,
         String phone,
-        Instant createdAt
+        Instant createdAt,
+        String country,
+        String state,
+        String city,
+        String area,
+        Double latitude,
+        Double longitude,
+        Instant locationUpdatedAt
 ) {
 
-    public static UserProfileResponse from(
-            UserProfile profile
-    ) {
+    public static UserProfileResponse from(UserProfile profile) {
         return new UserProfileResponse(
                 profile.getId(),
                 profile.getAuthUserId(),
@@ -24,7 +29,14 @@ public record UserProfileResponse(
                 profile.getFirstName(),
                 profile.getLastName(),
                 profile.getPhone(),
-                profile.getCreatedAt()
+                profile.getCreatedAt(),
+                profile.getCountry(),
+                profile.getState(),
+                profile.getCity(),
+                profile.getArea(),
+                profile.getLatitude(),
+                profile.getLongitude(),
+                profile.getLocationUpdatedAt()
         );
     }
 }

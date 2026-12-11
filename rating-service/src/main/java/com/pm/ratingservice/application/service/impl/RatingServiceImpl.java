@@ -5,10 +5,7 @@ import com.pm.contracts.rating.CustomerRatingDeletedEvent;
 import com.pm.contracts.rating.CustomerRatingUpdatedEvent;
 import com.pm.ratingservice.api.dto.request.CreateRatingRequest;
 import com.pm.ratingservice.api.dto.request.UpdateRatingRequest;
-import com.pm.ratingservice.api.dto.response.BookingRatingContextResponse;
-import com.pm.ratingservice.api.dto.response.ProviderRatingSummaryResponse;
-import com.pm.ratingservice.api.dto.response.ProviderReviewsResponse;
-import com.pm.ratingservice.api.dto.response.RatingResponse;
+import com.pm.ratingservice.api.dto.response.*;
 import com.pm.ratingservice.application.port.BookingGateway;
 import com.pm.ratingservice.application.port.OutboxDomainEventPublisher;
 import com.pm.ratingservice.application.port.RatingRepository;
@@ -426,6 +423,7 @@ public class RatingServiceImpl implements RatingService {
     // PROVIDER REVIEWS
     // =========================================================
 
+
     @Override
     @Transactional(readOnly = true)
     public ProviderReviewsResponse getProviderReviews(
@@ -439,14 +437,14 @@ public class RatingServiceImpl implements RatingService {
                         ReviewerRole.PROVIDER
                 );
 
-        Page<RatingResponse> reviews =
+        Page<PublicRatingResponse> reviews =
                 ratingRepository
                         .findByRevieweeUserIdAndRevieweeRole(
                                 providerId,
                                 ReviewerRole.PROVIDER,
                                 pageable
                         )
-                        .map(RatingResponse::from);
+                        .map(PublicRatingResponse::from);
 
         return ProviderReviewsResponse.from(
                 providerId,
@@ -455,4 +453,5 @@ public class RatingServiceImpl implements RatingService {
                 reviews
         );
     }
+
 }

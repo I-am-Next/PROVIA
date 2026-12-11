@@ -1,22 +1,28 @@
 package com.pm.authservice.service;
 
+import com.pm.authservice.dto.GoogleIdentityClaims;
 import com.pm.authservice.dto.request.LoginRequest;
 import com.pm.authservice.dto.request.RegisterUserRequest;
 import com.pm.authservice.dto.response.AuthResponse;
-import com.pm.authservice.exception.EmailAlreadyExistsException;
+import com.pm.authservice.dto.response.RegistrationResponse;
+import com.pm.authservice.exception.ApiException;
+import com.pm.authservice.exception.GoogleAccountLinkRequiredException;
 import com.pm.authservice.exception.InvalidCredentialsException;
 import com.pm.authservice.exception.InvalidTokenException;
-import com.pm.authservice.model.Role;
+import com.pm.authservice.infrastructure.outbox.OutboxService;
+import com.pm.authservice.model.IdentityProvider;
 import com.pm.authservice.model.User;
+import com.pm.authservice.model.UserIdentity;
+import com.pm.authservice.repository.UserIdentityRepository;
 import com.pm.authservice.repository.UserRepository;
 import com.pm.authservice.util.JwtUtil;
-import com.pm.contracts.auth.UserRegisteredEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Locale;
 import java.util.UUID;
 
 @Service
@@ -25,68 +31,94 @@ public class AuthServiceImpl implements AuthService {
     private static final Logger log =
             LoggerFactory.getLogger(AuthServiceImpl.class);
 
-    private static final long REFRESH_TOKEN_EXPIRY =
-            7 * 24 * 60 * 60 * 1000L;
-
+    private final UserRegistrationService userRegistrationService;
     private final UserRepository userRepository;
+    private final UserIdentityRepository userIdentityRepository;
+    private final GoogleOidcTokenValidator googleOidcTokenValidator;
+    private final OutboxService outboxService;
     private final BCryptPasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
     private final RedisRefreshTokenService redisRefreshTokenService;
-    private final KafkaTemplate<String, UserRegisteredEvent> kafkaTemplate;
 
     public AuthServiceImpl(
+            UserRegistrationService userRegistrationService,
             UserRepository userRepository,
+            UserIdentityRepository userIdentityRepository,
+            GoogleOidcTokenValidator googleOidcTokenValidator,
+            OutboxService outboxService,
             BCryptPasswordEncoder passwordEncoder,
             JwtUtil jwtUtil,
-            RedisRefreshTokenService redisRefreshTokenService,
-            KafkaTemplate<String, UserRegisteredEvent> kafkaTemplate
+            RedisRefreshTokenService redisRefreshTokenService
     ) {
+        this.userRegistrationService = userRegistrationService;
         this.userRepository = userRepository;
+        this.userIdentityRepository = userIdentityRepository;
+        this.googleOidcTokenValidator = googleOidcTokenValidator;
+        this.outboxService = outboxService;
         this.passwordEncoder = passwordEncoder;
         this.jwtUtil = jwtUtil;
         this.redisRefreshTokenService = redisRefreshTokenService;
-        this.kafkaTemplate = kafkaTemplate;
     }
 
     @Override
-    public AuthResponse registerUser(RegisterUserRequest request) {
+    public RegistrationResponse registerUser(RegisterUserRequest request) {
 
-        if (userRepository.findByEmail(request.email()).isPresent()) {
-            log.warn(
-                    "Registration failed - email already exists: {}",
-                    request.email()
-            );
+        String encodedPassword =
+                passwordEncoder.encode(request.password());
 
-            throw new EmailAlreadyExistsException();
-        }
-
-        User user = new User();
-        user.setFullName(request.fullName());
-        user.setEmail(request.email());
-        user.setPassword(passwordEncoder.encode(request.password()));
-
-        // Convert the permitted registration role to the internal role.
-        // RegistrationRole cannot represent ADMIN.
-        user.setRole(Role.valueOf(request.role().name()));
-
-        user.setEnabled(true);
-
-        user = userRepository.save(user);
-
-        log.info("User registered successfully: {}", user.getEmail());
-        log.info("Publishing UserRegisteredEvent...");
-
-        kafkaTemplate.send(
-                "user-registered",
-                new UserRegisteredEvent(
-                        user.getId().toString(),
-                        user.getEmail(),
-                        user.getRole().name()
-                )
+        User user = userRegistrationService.register(
+                request,
+                encodedPassword
         );
 
         log.info(
-                "UserRegisteredEvent published for userId={}",
+                "User registered. Email verification required. userId={}",
+                user.getId()
+        );
+
+        return new RegistrationResponse(
+                user.getId(),
+                user.getEmail(),
+                true,
+                "Registration successful. Please verify your email before signing in."
+        );
+    }
+
+    @Override
+    public AuthResponse loginUser(LoginRequest request) {
+
+        String normalizedEmail = request.email()
+                .trim()
+                .toLowerCase(Locale.ROOT);
+
+        User user = userRepository.findByEmail(normalizedEmail)
+                .orElseThrow(() -> {
+                    log.warn("Login failed - user not found");
+                    return new InvalidCredentialsException();
+                });
+
+        if (!user.isEnabled()) {
+            throw new InvalidCredentialsException();
+        }
+
+        if (!user.hasPassword()
+                || !passwordEncoder.matches(
+                request.password(),
+                user.getPassword()
+        )) {
+            log.warn("Login failed - invalid password");
+            throw new InvalidCredentialsException();
+        }
+
+        if (!user.isEmailVerified()) {
+            throw new ApiException(
+                    "EMAIL_NOT_VERIFIED",
+                    "Please verify your email address before signing in."
+            );
+        }
+
+        log.info(
+                "User logged in successfully: userId={}",
                 user.getId()
         );
 
@@ -94,33 +126,71 @@ public class AuthServiceImpl implements AuthService {
     }
 
     @Override
-    public AuthResponse loginUser(LoginRequest request) {
+    @Transactional
+    public AuthResponse authenticateWithGoogle(String idToken) {
 
-        User user = userRepository.findByEmail(request.email())
-                .orElseThrow(() -> {
-                    log.warn(
-                            "Login failed - user not found: {}",
-                            request.email()
-                    );
+        GoogleIdentityClaims googleIdentity =
+                googleOidcTokenValidator.validate(idToken);
 
-                    return new InvalidCredentialsException();
-                });
+        UserIdentity existingIdentity =
+                userIdentityRepository
+                        .findByProviderAndProviderSubject(
+                                IdentityProvider.GOOGLE,
+                                googleIdentity.subject()
+                        )
+                        .orElse(null);
 
-        if (!passwordEncoder.matches(
-                request.password(),
-                user.getPassword()
-        )) {
-            log.warn(
-                    "Login failed - invalid password: {}",
-                    request.email()
+        // Existing Google identity: authenticate only.
+        // Do not create another registration event.
+        if (existingIdentity != null) {
+
+            User existingUser = existingIdentity.getUser();
+
+            if (!existingUser.isEnabled()) {
+                throw new InvalidCredentialsException();
+            }
+
+            if (!existingUser.isEmailVerified()) {
+                throw new InvalidCredentialsException();
+            }
+
+            log.info(
+                    "Google login successful. userId={}",
+                    existingUser.getId()
             );
 
-            throw new InvalidCredentialsException();
+            return generateAndSaveTokens(existingUser);
         }
 
-        log.info("User logged in successfully: {}", user.getEmail());
+        // Never automatically link an existing password account by email.
+        if (userRepository.existsByEmail(googleIdentity.email())) {
+            throw new GoogleAccountLinkRequiredException();
+        }
 
-        return generateAndSaveTokens(user);
+        User newUser = User.registerGoogle(
+                googleIdentity.fullName(),
+                googleIdentity.email()
+        );
+
+        User savedUser = userRepository.saveAndFlush(newUser);
+
+        UserIdentity identity = UserIdentity.linkGoogle(
+                savedUser,
+                googleIdentity.subject()
+        );
+
+        userIdentityRepository.save(identity);
+
+        // Keep the registration event in the same database transaction.
+        // The outbox publisher will deliver it to User Service.
+        outboxService.recordUserRegistered(savedUser);
+
+        log.info(
+                "Google account registered and USER_REGISTERED event recorded. userId={}",
+                savedUser.getId()
+        );
+
+        return generateAndSaveTokens(savedUser);
     }
 
     @Override
@@ -128,62 +198,92 @@ public class AuthServiceImpl implements AuthService {
 
         log.info("Refresh token attempt");
 
-        // 1. Validate JWT signature and expiry.
-        if (!jwtUtil.validateToken(refreshToken)) {
-            log.warn("Invalid or expired refresh token");
-            throw new InvalidTokenException("Invalid or expired refresh token");
+        if (!jwtUtil.validateRefreshToken(refreshToken)) {
+            throw new InvalidTokenException(
+                    "Invalid or expired refresh token"
+            );
         }
 
-        // 2. Accept refresh tokens only.
-        if (!"refresh".equals(jwtUtil.getTokenType(refreshToken))) {
-            log.warn("Wrong token type used for refresh");
-            throw new InvalidTokenException("Invalid token type");
+        String tokenSubject =
+                jwtUtil.getUserIdFromToken(refreshToken);
+
+        String storedUserId =
+                redisRefreshTokenService.getUserId(refreshToken);
+
+        if (storedUserId == null) {
+            throw new InvalidTokenException(
+                    "Refresh token not found"
+            );
         }
 
-        // 3. Resolve the currently active Redis session.
-        String userIdStr = redisRefreshTokenService.getUserId(refreshToken);
-
-        if (userIdStr == null) {
-            log.warn("Refresh token not found in Redis");
-            throw new InvalidTokenException("Refresh token not found");
+        if (!tokenSubject.equals(storedUserId)) {
+            throw new InvalidTokenException(
+                    "Refresh token identity mismatch"
+            );
         }
 
-        UUID userId = UUID.fromString(userIdStr);
+        UUID userId;
 
-        // 4. Load the user before attempting rotation.
+        try {
+            userId = UUID.fromString(tokenSubject);
+        } catch (IllegalArgumentException exception) {
+            throw new InvalidTokenException(
+                    "Invalid refresh token subject"
+            );
+        }
+
         User user = userRepository.findById(userId)
-                .orElseThrow(() -> {
-                    log.warn("User not found for token");
-                    return new InvalidTokenException("User not found");
-                });
+                .orElseThrow(() ->
+                        new InvalidTokenException("User not found")
+                );
 
-        // 5. Generate replacement tokens.
+        if (!user.isEnabled()) {
+            throw new InvalidTokenException(
+                    "Account is disabled"
+            );
+        }
+
+        if (!user.isEmailVerified()) {
+            redisRefreshTokenService.delete(refreshToken);
+
+            throw new InvalidTokenException(
+                    "Email verification is required before refreshing tokens."
+            );
+        }
+
         String newAccessToken = jwtUtil.generateAccessToken(
                 user.getId().toString(),
                 user.getEmail(),
-                user.getRole()
+                user.getRoles(),
+                user.getTokenVersion()
         );
 
         String newRefreshToken = jwtUtil.generateRefreshToken(
                 user.getId().toString()
         );
 
-        // 6. Atomically consume the old token and store the replacement.
         boolean rotated = redisRefreshTokenService.rotate(
                 refreshToken,
                 newRefreshToken,
                 user.getId(),
-                REFRESH_TOKEN_EXPIRY
+                jwtUtil.getRefreshTokenExpirationMillis()
         );
 
         if (!rotated) {
-            log.warn("Refresh token was already consumed or revoked");
-            throw new InvalidTokenException("Refresh token not found");
+            throw new InvalidTokenException(
+                    "Refresh token is no longer valid"
+            );
         }
 
-        log.info("Tokens refreshed for user: {}", user.getEmail());
+        log.info(
+                "Tokens refreshed for userId={}",
+                user.getId()
+        );
 
-        return new AuthResponse(newAccessToken, newRefreshToken);
+        return new AuthResponse(
+                newAccessToken,
+                newRefreshToken
+        );
     }
 
     private AuthResponse generateAndSaveTokens(User user) {
@@ -191,7 +291,8 @@ public class AuthServiceImpl implements AuthService {
         String accessToken = jwtUtil.generateAccessToken(
                 user.getId().toString(),
                 user.getEmail(),
-                user.getRole()
+                user.getRoles(),
+                user.getTokenVersion()
         );
 
         String refreshToken = jwtUtil.generateRefreshToken(
@@ -201,24 +302,37 @@ public class AuthServiceImpl implements AuthService {
         redisRefreshTokenService.store(
                 refreshToken,
                 user.getId(),
-                REFRESH_TOKEN_EXPIRY
+                jwtUtil.getRefreshTokenExpirationMillis()
         );
 
-        return new AuthResponse(accessToken, refreshToken);
+        return new AuthResponse(
+                accessToken,
+                refreshToken
+        );
     }
 
     @Override
     public void logout(String refreshToken) {
-
         log.info("Logout request");
-
         redisRefreshTokenService.delete(refreshToken);
     }
 
     @Override
+    @Transactional
     public void logoutAll(UUID userId) {
 
-        log.info("Logging out all sessions for user: {}", userId);
+        log.info(
+                "Logging out all sessions for userId={}",
+                userId
+        );
+
+        User user = userRepository.findById(userId)
+                .orElseThrow(() ->
+                        new InvalidTokenException("User not found")
+                );
+
+        user.invalidateAccessTokens();
+        userRepository.save(user);
 
         redisRefreshTokenService.deleteByUserId(userId);
     }

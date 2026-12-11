@@ -20,24 +20,56 @@ public class GlobalExceptionHandler {
     private static final Logger log =
             LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
-    @ExceptionHandler(ApiException.class)
-    public ResponseEntity<?> handleApiException(ApiException ex) {
+    @ExceptionHandler(InvalidTokenException.class)
+    public ResponseEntity<ErrorResponse> handleInvalidToken(
+            InvalidTokenException exception
+    ) {
+        return ResponseEntity
+                .status(HttpStatus.UNAUTHORIZED)
+                .body(errorResponse(exception));
+    }
 
+    @ExceptionHandler(InvalidCredentialsException.class)
+    public ResponseEntity<ErrorResponse> handleInvalidCredentials(
+            InvalidCredentialsException exception
+    ) {
+        return ResponseEntity
+                .status(HttpStatus.UNAUTHORIZED)
+                .body(errorResponse(exception));
+    }
+
+    @ExceptionHandler(EmailAlreadyExistsException.class)
+    public ResponseEntity<ErrorResponse> handleDuplicateEmail(
+            EmailAlreadyExistsException exception
+    ) {
+        return ResponseEntity
+                .status(HttpStatus.CONFLICT)
+                .body(errorResponse(exception));
+    }
+
+    @ExceptionHandler(GoogleAccountLinkRequiredException.class)
+    public ResponseEntity<ErrorResponse> handleGoogleAccountLinkRequired(
+            GoogleAccountLinkRequiredException exception
+    ) {
+        return ResponseEntity
+                .status(HttpStatus.CONFLICT)
+                .body(errorResponse(exception));
+    }
+
+    @ExceptionHandler(ApiException.class)
+    public ResponseEntity<ErrorResponse> handleApiException(
+            ApiException exception
+    ) {
         return ResponseEntity
                 .status(HttpStatus.BAD_REQUEST)
-                .body(new ErrorResponse(
-                        ex.getCode(),
-                        ex.getMessage(),
-                        LocalDateTime.now()
-                ));
+                .body(errorResponse(exception));
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
-    public ResponseEntity<?> handleMessageNotReadable(
-            HttpMessageNotReadableException ex
+    public ResponseEntity<ErrorResponse> handleMessageNotReadable(
+            HttpMessageNotReadableException exception
     ) {
-
-        log.warn("Invalid or unreadable request body: {}", ex.getMessage());
+        log.warn("Request body could not be parsed");
 
         return ResponseEntity
                 .status(HttpStatus.BAD_REQUEST)
@@ -50,12 +82,11 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<?> handleValidationErrors(
-            MethodArgumentNotValidException ex
+            MethodArgumentNotValidException exception
     ) {
-
         Map<String, String> errors = new HashMap<>();
 
-        ex.getBindingResult()
+        exception.getBindingResult()
                 .getFieldErrors()
                 .forEach(error ->
                         errors.put(
@@ -75,10 +106,27 @@ public class GlobalExceptionHandler {
                 ));
     }
 
-    @ExceptionHandler(Exception.class)
-    public ResponseEntity<?> handleGenericException(Exception ex) {
+    @ExceptionHandler(AdminUserNotFoundException.class)
+    public ResponseEntity<ErrorResponse> handleAdminUserNotFound(
+            AdminUserNotFoundException exception
+    ) {
+        return ResponseEntity
+                .status(HttpStatus.NOT_FOUND)
+                .body(new ErrorResponse(
+                        "USER_NOT_FOUND",
+                        exception.getMessage(),
+                        LocalDateTime.now()
+                ));
+    }
 
-        log.error("Unhandled error", ex);
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ErrorResponse> handleGenericException(
+            Exception exception
+    ) {
+        log.error(
+                "Unhandled application exception: {}",
+                exception.getClass().getSimpleName()
+        );
 
         return ResponseEntity
                 .status(HttpStatus.INTERNAL_SERVER_ERROR)
@@ -87,5 +135,13 @@ public class GlobalExceptionHandler {
                         "Something went wrong",
                         LocalDateTime.now()
                 ));
+    }
+
+    private ErrorResponse errorResponse(ApiException exception) {
+        return new ErrorResponse(
+                exception.getCode(),
+                exception.getMessage(),
+                LocalDateTime.now()
+        );
     }
 }

@@ -1,4 +1,3 @@
-
 package com.pm.searchservice.infrastructure.consumer.rating;
 
 import com.pm.contracts.rating.CustomerRatedEvent;
@@ -22,10 +21,6 @@ public class RatingEventHandler {
         this.providerRepository = providerRepository;
     }
 
-    // =========================================================
-    // CUSTOMER RATED
-    // =========================================================
-
     public void handle(CustomerRatedEvent event) {
         updateRating(
                 event.providerId(),
@@ -33,10 +28,6 @@ public class RatingEventHandler {
                 event.totalRatings()
         );
     }
-
-    // =========================================================
-    // CUSTOMER RATING UPDATED
-    // =========================================================
 
     public void handle(CustomerRatingUpdatedEvent event) {
         updateRating(
@@ -46,10 +37,6 @@ public class RatingEventHandler {
         );
     }
 
-    // =========================================================
-    // CUSTOMER RATING DELETED
-    // =========================================================
-
     public void handle(CustomerRatingDeletedEvent event) {
         updateRating(
                 event.providerId(),
@@ -58,49 +45,54 @@ public class RatingEventHandler {
         );
     }
 
-    // =========================================================
-    // UPDATE PROVIDER RATING PROJECTION
-    // =========================================================
-
     private void updateRating(
             UUID providerId,
             Double averageRating,
             Long totalRatings
     ) {
+        if (providerId == null) {
+            throw new IllegalArgumentException(
+                    "Provider ID cannot be null when processing rating event"
+            );
+        }
 
         ProviderSearchDocument existing =
-                providerRepository
-                        .findByProviderId(providerId)
-                        .orElseThrow(() ->
-                                new IllegalStateException(
-                                        "Provider search document not found: "
-                                                + providerId
-                                )
-                        );
+                providerRepository.findByProviderId(providerId)
+                        .orElseThrow(() -> new IllegalStateException(
+                                "Provider search document not found: " + providerId
+                        ));
 
-        BigDecimal rating =
-                averageRating == null
-                        ? null
-                        : BigDecimal.valueOf(averageRating);
+        BigDecimal rating = averageRating == null
+                ? null
+                : BigDecimal.valueOf(averageRating);
 
-        int reviewCount =
-                totalRatings == null
-                        ? 0
-                        : Math.toIntExact(totalRatings);
+        int reviewCount = totalRatings == null
+                ? 0
+                : Math.toIntExact(totalRatings);
 
-        ProviderSearchDocument updated =
-                new ProviderSearchDocument(
-                        existing.getProviderId(),
-                        existing.getProviderName(),
-                        existing.getDescription(),
-                        existing.getLocation(),
-                        rating,
-                        reviewCount,
-                        existing.isVerified(),
-                        existing.getProfilePhotoMediaId(),
-                        existing.getServices()
-                );
-
-        providerRepository.save(updated);
+        providerRepository.save(new ProviderSearchDocument(
+                existing.getProviderId(),
+                existing.getProviderName(),
+                existing.getDescription(),
+                existing.getYearsOfExperience(),
+                existing.getLocation(),
+                existing.getAddressLine1(),
+                existing.getAddressLine2(),
+                existing.getCity(),
+                existing.getState(),
+                existing.getCountry(),
+                existing.getCountryCode(),
+                existing.getPostalCode(),
+                existing.getLandmark(),
+                existing.getLatitude(),
+                existing.getLongitude(),
+                rating,
+                reviewCount,
+                existing.isVerified(),
+                existing.getProfilePhotoMediaId(),
+                existing.getServices(),
+                existing.isAccountActive(),
+                existing.getAccountStatusVersion()
+        ));
     }
 }

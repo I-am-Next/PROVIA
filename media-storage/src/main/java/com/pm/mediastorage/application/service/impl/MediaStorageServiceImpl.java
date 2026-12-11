@@ -20,6 +20,7 @@ import com.pm.mediastorage.exception.MediaNotFoundException;
 import com.pm.mediastorage.exception.MediaTooLargeException;
 import com.pm.mediastorage.exception.StorageException;
 import com.pm.mediastorage.exception.UnsupportedMediaTypeException;
+import com.pm.mediastorage.infrastructure.client.BookingMediaAuthorizationClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -52,17 +53,21 @@ public class MediaStorageServiceImpl
 
     private final StorageProperties storageProperties;
 
+    private final BookingMediaAuthorizationClient bookingAuthorizationClient;
+
     public MediaStorageServiceImpl(
             StoragePort storagePort,
             MediaMetadataPort mediaMetadataPort,
             CurrentUserPort currentUserPort,
-            StorageProperties storageProperties
+            StorageProperties storageProperties,
+            BookingMediaAuthorizationClient bookingAuthorizationClient
     ) {
 
         this.storagePort = storagePort;
         this.mediaMetadataPort = mediaMetadataPort;
         this.currentUserPort = currentUserPort;
         this.storageProperties = storageProperties;
+        this.bookingAuthorizationClient = bookingAuthorizationClient;
     }
 
     @Override
@@ -120,12 +125,49 @@ public class MediaStorageServiceImpl
     }
 
     @Override
+    public MediaDeliveryResult uploadBookingAttachment(
+            MultipartFile file
+    ) {
+        String ownerId = currentUserPort.getCurrentUserId();
+
+        validateOwner(ownerId);
+
+        return uploadMedia(
+                ownerId,
+                file,
+                MediaType.BOOKING_ATTACHMENT,
+                MediaVisibility.PRIVATE
+        );
+    }
+
+    @Override
+    public MediaDeliveryResult uploadChatAttachment(
+            MultipartFile file
+    ) {
+        String ownerId = currentUserPort.getCurrentUserId();
+
+        validateOwner(ownerId);
+
+        return uploadMedia(
+                ownerId,
+                file,
+                MediaType.CHAT_ATTACHMENT,
+                MediaVisibility.PRIVATE
+        );
+    }
+
+
+    @Override
     public MediaDeliveryResult getMedia(
             String mediaId
     ) {
 
         MediaFile mediaFile =
                 findMediaById(mediaId);
+
+        // Public media remains accessible.
+        // Private metadata is restricted to its owner.
+        authorizeMediaAccess(mediaFile);
 
         if (mediaFile.visibility()
                 == MediaVisibility.PUBLIC) {
@@ -142,6 +184,52 @@ public class MediaStorageServiceImpl
                 DeliveryType.STREAM,
                 null
         );
+    }
+
+    @Override
+    public void validateMedia(
+            String mediaId,
+            MediaType expectedType,
+            MediaVisibility expectedVisibility
+    ) {
+
+        if (expectedType == null) {
+            throw new InvalidMediaFileException(
+                    "Expected media type is required"
+            );
+        }
+
+        if (expectedVisibility == null) {
+            throw new InvalidMediaFileException(
+                    "Expected media visibility is required"
+            );
+        }
+
+        String currentUserId =
+                currentUserPort.getCurrentUserId();
+
+        validateOwner(currentUserId);
+
+        MediaFile mediaFile =
+                findMediaById(mediaId);
+
+        if (!mediaFile.ownerId().equals(currentUserId)) {
+            throw new MediaAccessDeniedException(
+                    "You are not allowed to validate this media"
+            );
+        }
+
+        if (mediaFile.mediaType() != expectedType) {
+            throw new InvalidMediaFileException(
+                    "Media type does not match the expected type"
+            );
+        }
+
+        if (mediaFile.visibility() != expectedVisibility) {
+            throw new InvalidMediaFileException(
+                    "Media visibility does not match the expected visibility"
+            );
+        }
     }
 
     @Override
@@ -411,14 +499,89 @@ public class MediaStorageServiceImpl
                 );
     }
 
-    private void authorizeMediaAccess(
-            MediaFile mediaFile
+    private void authorizeMediaAccess(MediaFile mediaFile) {
+
+        if (mediaFile.visibility() == MediaVisibility.PUBLIC) {
+            return;
+        }
+
+        String currentUserId = currentUserPort.getCurrentUserId();
+        validateOwner(currentUserId);
+
+        // The owner of a private file retains access.
+        if (mediaFile.ownerId().equals(currentUserId)) {
+            return;
+        }
+
+        // Only booking attachments can use booking participant authorization.
+        if (mediaFile.mediaType() != MediaType.BOOKING_ATTACHMENT) {
+            throw new MediaAccessDeniedException(
+                    "You are not allowed to access this media"
+            );
+        }
+
+        /*
+         * Booking ID is supplied as a request parameter when retrieving
+         * the attachment. It is deliberately not inferred from the media ID.
+         *
+         * See the overload below for the actual booking authorization.
+         */
+        throw new MediaAccessDeniedException(
+                "Booking context is required to access this attachment"
+        );
+    }
+
+    @Override
+    public MediaDeliveryResult getBookingMedia(
+            String mediaId,
+            UUID bookingId
     ) {
 
-        if (mediaFile.visibility()
-                == MediaVisibility.PUBLIC) {
+        MediaFile mediaFile = findMediaById(mediaId);
 
-            return;
+        authorizeBookingMediaAccess(mediaFile, bookingId);
+
+        return new MediaDeliveryResult(
+                mediaFile,
+                DeliveryType.STREAM,
+                null
+        );
+    }
+
+    @Override
+    public MediaContentResult getBookingMediaContent(
+            String mediaId,
+            UUID bookingId
+    ) {
+
+        MediaFile mediaFile = findMediaById(mediaId);
+
+        authorizeBookingMediaAccess(mediaFile, bookingId);
+
+        StorageContent content =
+                storagePort.retrieve(mediaFile.objectKey());
+
+        return new MediaContentResult(mediaFile, content);
+    }
+
+
+    private void authorizeBookingMediaAccess(
+            MediaFile mediaFile,
+            UUID bookingId
+    ) {
+
+        if (bookingId == null) {
+            throw new MediaAccessDeniedException(
+                    "Booking context is required"
+            );
+        }
+
+        if (mediaFile.mediaType() != MediaType.BOOKING_ATTACHMENT
+                || mediaFile.visibility() != MediaVisibility.PRIVATE) {
+
+            throw new MediaAccessDeniedException(
+                    "This media is not a private booking attachment"
+            );
         }
 
         String currentUserId =
@@ -426,11 +589,27 @@ public class MediaStorageServiceImpl
 
         validateOwner(currentUserId);
 
-        if (!mediaFile.ownerId()
-                .equals(currentUserId)) {
+        UUID mediaId;
+        UUID userId;
 
+        try {
+            mediaId = UUID.fromString(mediaFile.id());
+            userId = UUID.fromString(currentUserId);
+        } catch (IllegalArgumentException exception) {
             throw new MediaAccessDeniedException(
-                    "You are not allowed to access this media"
+                    "Invalid booking media identity"
+            );
+        }
+
+        boolean allowed = bookingAuthorizationClient.canAccess(
+                bookingId,
+                mediaId,
+                userId
+        );
+
+        if (!allowed) {
+            throw new MediaAccessDeniedException(
+                    "You are not allowed to access this booking attachment"
             );
         }
     }
@@ -539,49 +718,45 @@ public class MediaStorageServiceImpl
         }
     }
 
-    private long resolveMaxSize(
-            MediaType mediaType
-    ) {
+
+    private long resolveMaxSize(MediaType mediaType) {
 
         return switch (mediaType) {
-
             case PROFILE_PHOTO ->
-                    storageProperties
-                            .getProfilePhoto()
-                            .getMaxSizeBytes();
+                    storageProperties.getProfilePhoto().getMaxSizeBytes();
 
             case PORTFOLIO_IMAGE ->
-                    storageProperties
-                            .getPortfolioImage()
-                            .getMaxSizeBytes();
+                    storageProperties.getPortfolioImage().getMaxSizeBytes();
 
             case DOCUMENT ->
-                    storageProperties
-                            .getDocument()
-                            .getMaxSizeBytes();
+                    storageProperties.getDocument().getMaxSizeBytes();
+
+            case BOOKING_ATTACHMENT ->
+                    storageProperties.getBookingAttachment().getMaxSizeBytes();
+
+            case CHAT_ATTACHMENT ->
+                    storageProperties.getChatAttachment().getMaxSizeBytes();
         };
     }
 
     private List<String> resolveAllowedContentTypes(
             MediaType mediaType
     ) {
-
         return switch (mediaType) {
-
             case PROFILE_PHOTO ->
-                    storageProperties
-                            .getProfilePhoto()
-                            .getAllowedContentTypes();
+                    storageProperties.getProfilePhoto().getAllowedContentTypes();
 
             case PORTFOLIO_IMAGE ->
-                    storageProperties
-                            .getPortfolioImage()
-                            .getAllowedContentTypes();
+                    storageProperties.getPortfolioImage().getAllowedContentTypes();
 
             case DOCUMENT ->
-                    storageProperties
-                            .getDocument()
-                            .getAllowedContentTypes();
+                    storageProperties.getDocument().getAllowedContentTypes();
+
+            case BOOKING_ATTACHMENT ->
+                    storageProperties.getBookingAttachment().getAllowedContentTypes();
+
+            case CHAT_ATTACHMENT ->
+                    storageProperties.getChatAttachment().getAllowedContentTypes();
         };
     }
 
@@ -640,32 +815,26 @@ public class MediaStorageServiceImpl
             String mediaId,
             String extension
     ) {
+        String prefix = switch (mediaType) {
+            case PROFILE_PHOTO ->
+                    storageProperties.getS3().getProfilePhotosPrefix();
 
-        String prefix =
-                switch (mediaType) {
+            case PORTFOLIO_IMAGE ->
+                    storageProperties.getS3().getPortfolioImagesPrefix();
 
-                    case PROFILE_PHOTO ->
-                            storageProperties
-                                    .getS3()
-                                    .getProfilePhotosPrefix();
+            case DOCUMENT ->
+                    storageProperties.getS3().getDocumentsPrefix();
 
-                    case PORTFOLIO_IMAGE ->
-                            storageProperties
-                                    .getS3()
-                                    .getPortfolioImagesPrefix();
+            case BOOKING_ATTACHMENT ->
+                    storageProperties.getS3().getBookingAttachmentsPrefix();
 
-                    case DOCUMENT ->
-                            storageProperties
-                                    .getS3()
-                                    .getDocumentsPrefix();
-                };
+            case CHAT_ATTACHMENT ->
+                    storageProperties.getS3().getChatAttachmentsPrefix();
+        };
 
-        if (prefix == null
-                || prefix.isBlank()) {
-
+        if (prefix == null || prefix.isBlank()) {
             throw new StorageException(
-                    "Storage prefix is not configured for media type: "
-                            + mediaType
+                    "Storage prefix is not configured for media type: " + mediaType
             );
         }
 

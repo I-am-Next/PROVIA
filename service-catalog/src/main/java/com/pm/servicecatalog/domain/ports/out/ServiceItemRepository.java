@@ -14,6 +14,8 @@ public interface ServiceItemRepository {
 
     Optional<ServiceItem> findByIdAndActiveTrue(UUID id);
 
+    List<ServiceItem> findAll();
+
     List<ServiceItem> findByCategoryId(UUID categoryId);
 
     List<ServiceItem> findByCategoryIdAndActiveTrue(UUID categoryId);

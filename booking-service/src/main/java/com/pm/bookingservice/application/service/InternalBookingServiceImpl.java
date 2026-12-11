@@ -32,7 +32,30 @@ public class InternalBookingServiceImpl implements InternalBookingService {
                 .orElseThrow(() -> new BookingNotFoundException(bookingId));
 
         return mapper.toResponse(booking);
-
     }
 
+    @Override
+    public boolean canUserAccessBookingMedia(
+            UUID bookingId,
+            UUID mediaId,
+            UUID userId
+    ) {
+
+        if (bookingId == null || mediaId == null || userId == null) {
+            return false;
+        }
+
+        Booking booking = bookingRepository.findById(bookingId)
+                .orElse(null);
+
+        if (booking == null) {
+            return false;
+        }
+
+        boolean participant =
+                booking.getUserId().equals(userId)
+                        || booking.getProviderUserId().equals(userId);
+
+        return participant && booking.hasMediaAttachment(mediaId);
+    }
 }

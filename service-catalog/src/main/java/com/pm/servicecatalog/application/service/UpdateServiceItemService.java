@@ -1,6 +1,7 @@
 package com.pm.servicecatalog.application.service;
 
 import com.pm.contracts.catalog.ServiceItemUpdatedEvent;
+import com.pm.contracts.catalog.ServiceQualificationRuleType;
 import com.pm.servicecatalog.application.dto.ServiceItemResponse;
 import com.pm.servicecatalog.application.dto.UpdateServiceRequest;
 import com.pm.servicecatalog.application.event.DomainEventPublisher;
@@ -15,6 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -41,7 +43,6 @@ public class UpdateServiceItemService
             UUID serviceId,
             UpdateServiceRequest request
     ) {
-
         ServiceItem serviceItem =
                 serviceRepository.findById(serviceId)
                         .orElseThrow(
@@ -49,7 +50,7 @@ public class UpdateServiceItemService
                         );
 
         ServiceCategory category =
-                categoryRepository.findById(request.categoryId())
+                categoryRepository.findActiveById(request.categoryId())
                         .orElseThrow(
                                 () -> new CategoryNotFoundException(
                                         request.categoryId()
@@ -62,10 +63,9 @@ public class UpdateServiceItemService
                 request.categoryId()
         );
 
-        ServiceItem saved =
-                serviceRepository.save(serviceItem);
+        ServiceItem saved = serviceRepository.save(serviceItem);
 
-        ServiceItemUpdatedEvent event =
+        eventPublisher.publish(
                 new ServiceItemUpdatedEvent(
                         UUID.randomUUID(),
                         1,
@@ -75,9 +75,8 @@ public class UpdateServiceItemService
                         saved.getName(),
                         saved.getDescription(),
                         saved.isActive()
-                );
-
-        eventPublisher.publish(event);
+                )
+        );
 
         return new ServiceItemResponse(
                 saved.getId(),
@@ -85,7 +84,9 @@ public class UpdateServiceItemService
                 saved.getDescription(),
                 saved.getCategoryId(),
                 category.getName(),
-                saved.isActive()
+                saved.isActive(),
+                ServiceQualificationRuleType.ANY,
+                List.of()
         );
     }
 }

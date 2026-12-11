@@ -30,5 +30,8 @@ spring:
 jwt:
   secret: ${JWT_SECRET}
 
+internal:
+  service-key: ${INTERNAL_SERVICE_KEY}
+
 server:
   port: 4003

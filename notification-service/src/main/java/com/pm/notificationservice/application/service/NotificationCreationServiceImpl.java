@@ -84,23 +84,27 @@ public class NotificationCreationServiceImpl implements NotificationCreationServ
 
     }
 
+
     @Override
     public void createBookingCreatedNotification(BookingCreatedEvent event) {
 
+        // Notify the customer that their booking request was submitted.
         save(
-
                 bookingNotificationFactory.bookingCreated(
-
                         event.customerId(),
-
                         RecipientRole.CUSTOMER,
-
                         event.bookingId()
-
                 )
-
         );
 
+        // Notify the provider that a new booking request has arrived.
+        save(
+                bookingNotificationFactory.bookingCreated(
+                        event.providerId(),
+                        RecipientRole.PROVIDER,
+                        event.bookingId()
+                )
+        );
     }
 
     @Override

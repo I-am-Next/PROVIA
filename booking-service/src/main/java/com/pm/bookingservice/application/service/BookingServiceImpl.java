@@ -10,6 +10,7 @@ import com.pm.bookingservice.application.mapper.BookingFilterMapper;
 import com.pm.bookingservice.application.mapper.BookingMapper;
 import com.pm.bookingservice.domain.exception.BookingAccessDeniedException;
 import com.pm.bookingservice.domain.exception.BookingNotFoundException;
+import com.pm.bookingservice.domain.exception.ProviderNotEligibleForServiceException;
 import com.pm.bookingservice.domain.model.Booking;
 import com.pm.bookingservice.domain.model.BookingStatus;
 import com.pm.bookingservice.domain.model.BookingStatusHistory;
@@ -20,21 +21,24 @@ import com.pm.bookingservice.domain.repository.BookingStatusHistoryRepository;
 import com.pm.bookingservice.domain.repository.quote.BookingQuoteRepository;
 import com.pm.bookingservice.infrastructure.client.PaymentServiceClient;
 import com.pm.bookingservice.infrastructure.client.ProviderServiceClient;
-import com.pm.bookingservice.integration.dto.EscrowResponse;
-import com.pm.bookingservice.integration.dto.ProviderServiceDetailsResponse;
-import com.pm.bookingservice.integration.dto.ReleaseMaterialsRequest;
+import com.pm.bookingservice.infrastructure.client.UserServiceClient;
+import com.pm.bookingservice.integration.dto.*;
 import com.pm.bookingservice.security.SecurityService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
-import java.util.List;
-import java.util.Set;
-import java.util.UUID;
+import java.util.*;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 @Transactional
@@ -46,19 +50,24 @@ public class BookingServiceImpl implements BookingService {
     private final DomainEventPublisher publisher;
     private final BookingQuoteRepository bookingQuoteRepository;
     private final PaymentServiceClient paymentServiceClient;
+    private final UserServiceClient userServiceClient;
     private final BookingEventFactory bookingEventFactory;
     private final BookingStatusHistoryRepository statusHistoryRepository;
     private static final Logger log = LoggerFactory.getLogger(BookingServiceImpl.class);
+    private static final Duration PROVIDER_JOB_RETENTION =
+            Duration.ofHours(24);
 
 
-    public BookingServiceImpl(BookingRepository repository,
-                              ProviderServiceClient providerClient,
-                              SecurityService securityService,
-                              DomainEventPublisher publisher,
-                              BookingQuoteRepository bookingQuoteRepository,
-                              BookingStatusHistoryRepository statusHistoryRepository,
-                              PaymentServiceClient paymentServiceClient,
-                              BookingEventFactory bookingEventFactory
+    public BookingServiceImpl(
+            BookingRepository repository,
+            ProviderServiceClient providerClient,
+            SecurityService securityService,
+            DomainEventPublisher publisher,
+            BookingQuoteRepository bookingQuoteRepository,
+            BookingStatusHistoryRepository statusHistoryRepository,
+            PaymentServiceClient paymentServiceClient,
+            BookingEventFactory bookingEventFactory,
+            UserServiceClient userServiceClient
     ) {
 
         this.repository = repository;
@@ -68,9 +77,10 @@ public class BookingServiceImpl implements BookingService {
         this.bookingQuoteRepository = bookingQuoteRepository;
         this.statusHistoryRepository = statusHistoryRepository;
         this.paymentServiceClient = paymentServiceClient;
-        this.bookingEventFactory=bookingEventFactory;
-
+        this.bookingEventFactory = bookingEventFactory;
+        this.userServiceClient = userServiceClient;
     }
+
 
     private Booking getBookingOrThrow(
             UUID bookingId
@@ -89,139 +99,189 @@ public class BookingServiceImpl implements BookingService {
         );
 
     }
+
     @Override
     public BookingResponse createBooking(CreateBookingRequest request) {
 
         log.info(
-                "🔥 Creating booking started for providerServiceId={}",
+                "Creating booking started for providerServiceId={}",
                 request.providerServiceId()
         );
 
-        UUID customerId =
-                securityService.getAuthenticatedUserId();
+        UUID customerId = securityService.getAuthenticatedUserId();
 
-        log.info(
-                "👤 Authenticated customerId={}",
-                customerId
-        );
+        if (customerId == null) {
+            throw new ProviderNotEligibleForServiceException(
+                    "An authenticated customer is required to create a booking"
+            );
+        }
 
-        /*
-         * STEP 1:
-         * Fetch Provider Service
-         */
         ProviderServiceDetailsResponse providerService;
 
         try {
-
-            log.info(
-                    "📡 Calling Provider Service for providerServiceId={}",
-                    request.providerServiceId()
-            );
-
             providerService = providerClient.getService(
                     request.providerServiceId()
             );
+        } catch (feign.FeignException.NotFound ex) {
 
-            log.info("✅ Provider Service response received.");
+            throw new ProviderNotEligibleForServiceException(
+                    "The requested provider service does not exist or is inactive"
+            );
 
-        } catch (Exception ex) {
+        } catch (feign.FeignException ex) {
 
             log.error(
-                    "❌ Failed calling Provider Service for providerServiceId={}",
+                    "Provider Service lookup failed for serviceId={}",
                     request.providerServiceId(),
                     ex
             );
 
-            throw ex;
-
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "Provider Service is temporarily unavailable"
+            );
         }
 
+        if (providerService == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "Provider Service returned an empty response"
+            );
+        }
+
+        validateProviderServiceEligibility(providerService);
+
         /*
-         * STEP 2:
-         * Create Booking Aggregate
+         * No booking is created until all provider, service,
+         * verification and skill checks have passed.
          */
         Booking booking = Booking.create(
-
                 customerId,
-
                 providerService.providerAuthUserId(),
-
                 providerService.id(),
-
                 providerService.serviceName(),
-
                 providerService.price(),
-
                 request.description(),
-
                 request.notes(),
-
-                BookingMapper.toAddress(
-                        request.address()
-                ),
-
+                BookingMapper.toAddress(request.address()),
                 request.scheduledStart(),
-
                 request.scheduledEnd()
-
         );
 
-        /*
-         * STEP 3:
-         * Persist Booking
-         */
-        Booking savedBooking =
-                repository.save(booking);
+        booking.addMediaAttachments(request.mediaAttachmentIds());
+
+        Booking savedBooking = repository.save(booking);
 
         log.info(
-                "💾 Booking saved. id={}",
+                "Booking saved. id={}",
                 savedBooking.getId()
         );
 
-        /*
-         * STEP 4:
-         * Record Initial Status
-         */
         recordStatusChange(
                 savedBooking,
                 customerId,
                 "Booking created"
         );
 
-        log.info(
-                "📝 Initial booking status recorded. bookingId={}, status={}",
-                savedBooking.getId(),
-                savedBooking.getStatus()
-        );
-
-        /*
-         * STEP 5:
-         * Publish Domain Event
-         */
         publisher.publish(
-
-                bookingEventFactory.bookingCreated(
-
-                        savedBooking
-
-                )
-
+                bookingEventFactory.bookingCreated(savedBooking)
         );
 
         log.info(
-                "📤 BookingCreatedEvent published. bookingId={}",
+                "Booking creation completed successfully. bookingId={}",
                 savedBooking.getId()
         );
 
-        log.info(
-                "🎉 Booking creation completed successfully."
-        );
-
-        return BookingMapper.toResponse(
-                savedBooking
-        );
-
+        return BookingMapper.toResponse(savedBooking);
     }
+
+    private void validateProviderServiceEligibility(
+            ProviderServiceDetailsResponse providerService
+    ) {
+
+        if (!providerService.active()) {
+            throw new ProviderNotEligibleForServiceException(
+                    "This provider service is inactive"
+            );
+        }
+
+        if (!providerService.providerAccountActive()) {
+            throw new ProviderNotEligibleForServiceException(
+                    "This provider account is deactivated"
+            );
+        }
+
+        String verificationStatus =
+                providerService.providerVerificationStatus();
+
+        if (!"VERIFIED".equals(verificationStatus)) {
+
+            String reason = switch (verificationStatus) {
+                case "SUSPENDED" ->
+                        "This provider is temporarily suspended while an investigation is in progress";
+
+                case "PENDING_REVIEW" ->
+                        "This provider's identity verification is awaiting review";
+
+                case "RESUBMISSION_REQUIRED" ->
+                        "This provider must resubmit identity verification documents";
+
+                case "REJECTED" ->
+                        "This provider's identity verification was rejected";
+
+                default ->
+                        "This provider's identity verification could not be confirmed";
+            };
+
+            throw new ProviderNotEligibleForServiceException(reason);
+        }
+
+        if (!providerService.qualificationConfigured()) {
+            throw new ProviderNotEligibleForServiceException(
+                    "This service has no required skills configured and cannot currently accept bookings"
+            );
+        }
+
+        Set<UUID> requiredSkills = new HashSet<>(
+                providerService.requiredSkillIds()
+        );
+
+        Set<UUID> verifiedRequiredSkills = new HashSet<>(
+                providerService.verifiedRequiredSkillIds()
+        );
+
+        if (requiredSkills.isEmpty()) {
+            throw new ProviderNotEligibleForServiceException(
+                    "This service has no active skill requirements"
+            );
+        }
+
+        /*
+         * Never trust the provider's qualification result alone.
+         * Booking independently evaluates the returned requirement IDs.
+         */
+        boolean eligible = switch (providerService.qualificationRule()) {
+
+            case "ANY" ->
+                    requiredSkills.stream()
+                            .anyMatch(verifiedRequiredSkills::contains);
+
+            case "ALL" ->
+                    verifiedRequiredSkills.containsAll(requiredSkills);
+
+            default -> false;
+        };
+
+        if (!eligible) {
+            throw new ProviderNotEligibleForServiceException(
+                    providerService.eligibilityReason() != null
+                            && !providerService.eligibilityReason().isBlank()
+                            ? providerService.eligibilityReason()
+                            : "Provider does not satisfy the required skill qualifications"
+            );
+        }
+    }
+
 
     @Override
     public BookingResponse acceptJob(UUID bookingId) {
@@ -547,6 +607,17 @@ public class BookingServiceImpl implements BookingService {
 
         }
 
+        if (provider) {
+
+            Map<UUID, CustomerSummaryResponse> customerSummaries =
+                    loadCustomerSummaries(List.of(booking));
+
+            return toProviderBookingResponse(
+                    booking,
+                    customerSummaries
+            );
+        }
+
         return BookingMapper.toResponse(booking);
 
     }
@@ -626,7 +697,8 @@ public class BookingServiceImpl implements BookingService {
     public CompletionConfirmationResponse confirmCompletion(UUID bookingId) {
         UUID customerId = securityService.getAuthenticatedUserId();
 
-        Booking booking = getBookingOrThrow(bookingId);
+        Booking booking = repository.findByIdWithMediaAttachments(bookingId)
+                .orElseThrow(() -> new BookingNotFoundException(bookingId));
 
         validateCustomerOwnership(booking, customerId);
 
@@ -775,34 +847,56 @@ public class BookingServiceImpl implements BookingService {
     }
 
     @Override
-    public Page<BookingResponse> listProviderJobs(
-            Pageable pageable
-    ) {
-        UUID provider = securityService.getAuthenticatedUserId();
+    public Page<BookingResponse> listProviderJobs(Pageable pageable) {
 
-        return repository.findByProviderUserId(
-                provider,
-                pageable
+        UUID providerId =
+                securityService.getAuthenticatedUserId();
 
-        ).map(BookingMapper::toResponse);
+        Instant cutoff =
+                Instant.now().minus(PROVIDER_JOB_RETENTION);
 
+        Page<Booking> bookings =
+                repository.findCurrentProviderJobs(
+                        providerId,
+                        cutoff,
+                        pageable
+                );
 
+        Map<UUID, CustomerSummaryResponse> customerSummaries =
+                loadCustomerSummaries(bookings.getContent());
+
+        return bookings.map(booking ->
+                toProviderBookingResponse(
+                        booking,
+                        customerSummaries
+                )
+        );
     }
 
     @Override
     public Page<BookingResponse> listAvailableJobs(
             Pageable pageable
     ) {
+
         UUID provider = securityService.getAuthenticatedUserId();
 
-        return repository.findByProviderUserIdAndStatus(
-                provider,
-                BookingStatus.REQUESTED,
-                pageable
+        Page<Booking> bookings =
+                repository.findByProviderUserIdAndStatus(
+                        provider,
+                        BookingStatus.REQUESTED,
+                        pageable
+                );
 
-        ).map(BookingMapper::toResponse);
+        Map<UUID, CustomerSummaryResponse> customerSummaries =
+                loadCustomerSummaries(bookings.getContent());
 
-      }
+        return bookings.map(booking ->
+                toProviderBookingResponse(
+                        booking,
+                        customerSummaries
+                )
+        );
+    }
 
     @Override
     public BookingSummaryResponse getClientBookingSummary() {
@@ -852,6 +946,74 @@ public class BookingServiceImpl implements BookingService {
                 cancelled
         );
     }
+
+    @Override
+    public ProviderBookingSummaryResponse getProviderBookingSummary() {
+
+        UUID providerId = securityService.getAuthenticatedUserId();
+
+        long total = repository.countByProviderUserId(providerId);
+
+        long newRequests = repository.countByProviderUserIdAndStatusIn(
+                providerId,
+                List.of(BookingStatus.REQUESTED)
+        );
+
+        long awaitingQuote = repository.countByProviderUserIdAndStatusIn(
+                providerId,
+                List.of(BookingStatus.AWAITING_QUOTE)
+        );
+
+        long quoted = repository.countByProviderUserIdAndStatusIn(
+                providerId,
+                List.of(
+                        BookingStatus.QUOTE_SENT,
+                        BookingStatus.QUOTE_ACCEPTED
+                )
+        );
+
+        long inProgress = repository.countByProviderUserIdAndStatusIn(
+                providerId,
+                List.of(
+                        BookingStatus.PAYMENT_COMPLETED,
+                        BookingStatus.MATERIALS_RELEASED,
+                        BookingStatus.IN_PROGRESS
+                )
+        );
+
+        long completed = repository.countByProviderUserIdAndStatusIn(
+                providerId,
+                List.of(
+                        BookingStatus.COMPLETED,
+                        BookingStatus.COMPLETION_CONFIRMED
+                )
+        );
+
+        long rejected = repository.countByProviderUserIdAndStatusIn(
+                providerId,
+                List.of(
+                        BookingStatus.REJECTED,
+                        BookingStatus.QUOTE_REJECTED
+                )
+        );
+
+        long cancelled = repository.countByProviderUserIdAndStatusIn(
+                providerId,
+                List.of(BookingStatus.CANCELLED)
+        );
+
+        return new ProviderBookingSummaryResponse(
+                total,
+                newRequests,
+                awaitingQuote,
+                quoted,
+                inProgress,
+                completed,
+                rejected,
+                cancelled
+        );
+    }
+
 
     @Override
     public List<BookingResponse> listUpcomingClientBookings() {
@@ -904,6 +1066,35 @@ public class BookingServiceImpl implements BookingService {
         );
     }
 
+    @Override
+    public Page<BookingResponse> listProviderJobHistory(
+            Pageable pageable
+    ) {
+
+        UUID providerId =
+                securityService.getAuthenticatedUserId();
+
+        Instant cutoff =
+                Instant.now().minus(PROVIDER_JOB_RETENTION);
+
+        Page<Booking> bookings =
+                repository.findProviderJobHistory(
+                        providerId,
+                        cutoff,
+                        pageable
+                );
+
+        Map<UUID, CustomerSummaryResponse> customerSummaries =
+                loadCustomerSummaries(bookings.getContent());
+
+        return bookings.map(booking ->
+                toProviderBookingResponse(
+                        booking,
+                        customerSummaries
+                )
+        );
+    }
+
     private void recordStatusChange(
             Booking booking,
             UUID changedBy,
@@ -926,6 +1117,77 @@ public class BookingServiceImpl implements BookingService {
 
         );
     }
+
+
+    private Map<UUID, CustomerSummaryResponse> loadCustomerSummaries(
+            List<Booking> bookings
+    ) {
+
+        List<UUID> customerIds = bookings.stream()
+                .map(Booking::getUserId)
+                .distinct()
+                .toList();
+
+        if (customerIds.isEmpty()) {
+            return Map.of();
+        }
+
+        try {
+
+            List<CustomerSummaryResponse> summaries =
+                    userServiceClient.getCustomerSummaries(
+                            new CustomerSummaryBatchRequest(customerIds)
+                    );
+
+            return summaries.stream()
+                    .collect(Collectors.toMap(
+                            CustomerSummaryResponse::userId,
+                            Function.identity(),
+                            (first, second) -> first
+                    ));
+
+        } catch (Exception exception) {
+
+            log.warn(
+                    "Unable to retrieve customer summaries for provider bookings",
+                    exception
+            );
+
+            return Map.of();
+        }
+    }
+
+    private BookingResponse toProviderBookingResponse(
+            Booking booking,
+            Map<UUID, CustomerSummaryResponse> customerSummaries
+    ) {
+
+        BookingResponse response =
+                BookingMapper.toResponse(booking);
+
+        CustomerSummaryResponse customer =
+                customerSummaries.get(booking.getUserId());
+
+        return new BookingResponse(
+                response.id(),
+                response.userId(),
+                response.providerUserId(),
+                response.providerServiceId(),
+                response.serviceName(),
+                response.description(),
+                response.price(),
+                response.address(),
+                response.scheduledStart(),
+                response.scheduledEnd(),
+                response.status(),
+                response.notes(),
+                response.createdAt(),
+                response.mediaAttachmentIds(),
+                customer
+        );
+    }
+
+
 
     private void validateCustomerOwnership(Booking booking, UUID customerId) {
 

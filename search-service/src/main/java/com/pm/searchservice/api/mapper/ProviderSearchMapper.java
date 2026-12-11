@@ -17,7 +17,6 @@ public class ProviderSearchMapper {
     public ProviderSearchCriteria toCriteria(
             ProviderSearchRequest request
     ) {
-
         return new ProviderSearchCriteria(
                 request.query(),
                 request.categoryId(),
@@ -27,6 +26,10 @@ public class ProviderSearchMapper {
                 request.minRating(),
                 request.verified(),
                 request.active(),
+                request.city(),
+                request.state(),
+                request.country(),
+                request.countryCode(),
                 request.page(),
                 request.size(),
                 request.sort()
@@ -36,21 +39,18 @@ public class ProviderSearchMapper {
     public ProviderSearchResponse toResponse(
             ProviderSearchDocument document
     ) {
-
         return ProviderSearchResponse.from(document);
     }
 
     public ProviderSearchPageResponse toPageResponse(
             SearchResult<ProviderSearchDocument> result
     ) {
-
         return ProviderSearchPageResponse.from(result);
     }
 
     public AutocompleteResponse toAutocompleteResponse(
             List<String> suggestions
     ) {
-
         return new AutocompleteResponse(
                 suggestions == null ? List.of() : List.copyOf(suggestions)
         );

@@ -13,13 +13,11 @@ import com.pm.authservice.model.Role;
 import com.pm.authservice.model.User;
 import com.pm.authservice.repository.UserRepository;
 import com.pm.authservice.util.JwtUtil;
-import com.pm.contracts.auth.UserRegisteredEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 
 import java.nio.charset.StandardCharsets;
@@ -27,19 +25,9 @@ import java.util.Date;
 import java.util.Optional;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class AuthServiceRefreshTokenTest {
@@ -51,6 +39,9 @@ class AuthServiceRefreshTokenTest {
             7L * 24 * 60 * 60 * 1000;
 
     @Mock
+    private UserRegistrationService userRegistrationService;
+
+    @Mock
     private UserRepository userRepository;
 
     @Mock
@@ -59,9 +50,6 @@ class AuthServiceRefreshTokenTest {
     @Mock
     private RedisRefreshTokenService redisRefreshTokenService;
 
-    @Mock
-    private KafkaTemplate<String, UserRegisteredEvent> kafkaTemplate;
-
     private JwtUtil jwtUtil;
     private AuthServiceImpl authService;
     private User user;
@@ -69,30 +57,31 @@ class AuthServiceRefreshTokenTest {
 
     @BeforeEach
     void setUp() {
+
         JwtConfig jwtConfig = new JwtConfig(JWT_SECRET);
         jwtUtil = new JwtUtil(jwtConfig);
 
         authService = new AuthServiceImpl(
+                userRegistrationService,
                 userRepository,
                 passwordEncoder,
                 jwtUtil,
-                redisRefreshTokenService,
-                kafkaTemplate
+                redisRefreshTokenService
         );
 
-        userId = UUID.randomUUID();
+        user = User.register(
+                "Test User",
+                "test@example.com",
+                "encoded-password",
+                Role.USER
+        );
 
-        user = new User();
-        user.setId(userId);
-        user.setFullName("Test User");
-        user.setEmail("test@example.com");
-        user.setPassword("encoded-password");
-        user.setRole(Role.USER);
-        user.setEnabled(true);
+        userId = user.getId();
     }
 
     @Test
     void refreshTokenShouldRotateRefreshToken() {
+
         String oldRefreshToken =
                 jwtUtil.generateRefreshToken(userId.toString());
 
@@ -155,10 +144,10 @@ class AuthServiceRefreshTokenTest {
 
     @Test
     void refreshTokenShouldRejectRevokedToken() {
+
         String refreshToken =
                 jwtUtil.generateRefreshToken(userId.toString());
 
-        // A revoked token has no active Redis mapping.
         when(redisRefreshTokenService.getUserId(refreshToken))
                 .thenReturn(null);
 
@@ -167,16 +156,19 @@ class AuthServiceRefreshTokenTest {
                 () -> authService.refreshToken(refreshToken)
         );
 
+        verify(userRepository, never()).findById(any());
+
         verify(redisRefreshTokenService, never()).rotate(
                 anyString(),
                 anyString(),
-                eq(userId),
+                any(UUID.class),
                 anyLong()
         );
     }
 
     @Test
     void refreshTokenShouldRejectExpiredToken() throws Exception {
+
         String expiredRefreshToken =
                 createExpiredRefreshToken(userId);
 
@@ -190,16 +182,19 @@ class AuthServiceRefreshTokenTest {
         verify(redisRefreshTokenService, never())
                 .getUserId(anyString());
 
+        verify(userRepository, never()).findById(any());
+
         verify(redisRefreshTokenService, never()).rotate(
                 anyString(),
                 anyString(),
-                eq(userId),
+                any(UUID.class),
                 anyLong()
         );
     }
 
     @Test
     void refreshTokenShouldRejectReplayedTokenAfterRotation() {
+
         String oldRefreshToken =
                 jwtUtil.generateRefreshToken(userId.toString());
 
@@ -237,6 +232,7 @@ class AuthServiceRefreshTokenTest {
 
     @Test
     void refreshTokenShouldRejectWhenAtomicRotationFails() {
+
         String refreshToken =
                 jwtUtil.generateRefreshToken(userId.toString());
 
@@ -246,7 +242,6 @@ class AuthServiceRefreshTokenTest {
         when(userRepository.findById(userId))
                 .thenReturn(Optional.of(user));
 
-        // Simulates another request consuming the token first.
         when(redisRefreshTokenService.rotate(
                 eq(refreshToken),
                 anyString(),
@@ -269,6 +264,7 @@ class AuthServiceRefreshTokenTest {
 
     @Test
     void refreshTokenShouldRejectAccessToken() {
+
         String accessToken = jwtUtil.generateAccessToken(
                 userId.toString(),
                 user.getEmail(),
@@ -283,16 +279,46 @@ class AuthServiceRefreshTokenTest {
         verify(redisRefreshTokenService, never())
                 .getUserId(anyString());
 
+        verify(userRepository, never()).findById(any());
+
         verify(redisRefreshTokenService, never()).rotate(
                 anyString(),
                 anyString(),
-                eq(userId),
+                any(UUID.class),
+                anyLong()
+        );
+    }
+
+    @Test
+    void refreshTokenShouldRejectDisabledUser() {
+
+        user.disable();
+
+        String refreshToken =
+                jwtUtil.generateRefreshToken(userId.toString());
+
+        when(redisRefreshTokenService.getUserId(refreshToken))
+                .thenReturn(userId.toString());
+
+        when(userRepository.findById(userId))
+                .thenReturn(Optional.of(user));
+
+        assertThrows(
+                InvalidTokenException.class,
+                () -> authService.refreshToken(refreshToken)
+        );
+
+        verify(redisRefreshTokenService, never()).rotate(
+                anyString(),
+                anyString(),
+                any(UUID.class),
                 anyLong()
         );
     }
 
     @Test
     void logoutShouldRevokeRefreshToken() {
+
         String refreshToken =
                 jwtUtil.generateRefreshToken(userId.toString());
 
@@ -303,6 +329,7 @@ class AuthServiceRefreshTokenTest {
 
     @Test
     void logoutAllShouldRevokeAllUserTokens() {
+
         authService.logoutAll(userId);
 
         verify(redisRefreshTokenService)

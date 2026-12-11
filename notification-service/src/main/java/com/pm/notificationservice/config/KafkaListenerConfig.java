@@ -33,43 +33,55 @@ public class KafkaListenerConfig {
         DeadLetterPublishingRecoverer recoverer =
                 new DeadLetterPublishingRecoverer(
                         kafkaTemplate,
-                        (record, exception) ->
-                                new TopicPartition(
-                                        record.topic() + ".DLT",
-                                        record.partition()
-                                )
+                        (record, exception) -> {
+                            String dltTopic = record.topic() + ".DLT";
+
+                            log.error(
+                                    "Publishing failed Kafka message to dead-letter topic. sourceTopic={}, dltTopic={}, partition={}, offset={}",
+                                    record.topic(),
+                                    dltTopic,
+                                    record.partition(),
+                                    record.offset(),
+                                    exception
+                            );
+
+                            return new TopicPartition(
+                                    dltTopic,
+                                    record.partition()
+                            );
+                        }
                 );
 
         FixedBackOff backOff =
-                new FixedBackOff(
-                        3000L,
-                        3L
-                );
+                new FixedBackOff(3000L, 3L);
 
         DefaultErrorHandler errorHandler =
-                new DefaultErrorHandler(
-                        recoverer,
-                        backOff
-                );
+                new DefaultErrorHandler(recoverer, backOff);
 
         errorHandler.setRetryListeners(
-                (record, exception, deliveryAttempt) ->
+                (record, exception, deliveryAttempt) -> {
 
-                        log.warn(
-                                "Kafka retry attempt {} for topic {}. Error: {}",
-                                deliveryAttempt,
-                                record.topic(),
-                                exception.getMessage()
-                        )
+                    log.error(
+                            "Kafka message processing failed. attempt={}, topic={}, partition={}, offset={}, key={}, exceptionType={}, error={}",
+                            deliveryAttempt,
+                            record.topic(),
+                            record.partition(),
+                            record.offset(),
+                            record.key(),
+                            exception.getClass().getName(),
+                            exception.getMessage(),
+                            exception
+                    );
 
+                }
         );
 
         return errorHandler;
-
     }
 
     @Bean
-    public ConcurrentKafkaListenerContainerFactory<String, String> kafkaListenerContainerFactory(
+    public ConcurrentKafkaListenerContainerFactory<String, String>
+    kafkaListenerContainerFactory(
             ConsumerFactory<String, String> consumerFactory,
             DefaultErrorHandler kafkaErrorHandler
     ) {
@@ -77,21 +89,13 @@ public class KafkaListenerConfig {
         ConcurrentKafkaListenerContainerFactory<String, String> factory =
                 new ConcurrentKafkaListenerContainerFactory<>();
 
-        factory.setConsumerFactory(
-                consumerFactory
-        );
+        factory.setConsumerFactory(consumerFactory);
 
         factory.getContainerProperties()
-                .setAckMode(
-                        ContainerProperties.AckMode.RECORD
-                );
+                .setAckMode(ContainerProperties.AckMode.RECORD);
 
-        factory.setCommonErrorHandler(
-                kafkaErrorHandler
-        );
+        factory.setCommonErrorHandler(kafkaErrorHandler);
 
         return factory;
-
     }
-
 }

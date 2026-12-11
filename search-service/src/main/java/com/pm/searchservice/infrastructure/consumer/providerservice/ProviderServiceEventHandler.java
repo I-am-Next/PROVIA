@@ -1,4 +1,3 @@
-
 package com.pm.searchservice.infrastructure.consumer.providerservice;
 
 import com.pm.contracts.provider.ProviderServiceCreatedEvent;
@@ -13,10 +12,14 @@ import org.springframework.stereotype.Component;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 @Component
 public class ProviderServiceEventHandler {
+
+    private static final Set<String> SUPPORTED_SERVICE_MODES =
+            Set.of("ONSITE", "REMOTE", "BOTH");
 
     private final ProviderSearchRepository providerRepository;
     private final CatalogServiceSearchRepository catalogServiceRepository;
@@ -29,172 +32,139 @@ public class ProviderServiceEventHandler {
         this.catalogServiceRepository = catalogServiceRepository;
     }
 
-    // =========================================================
-    // CREATED
-    // =========================================================
-
     public void handle(ProviderServiceCreatedEvent event) {
-
-        ProviderSearchDocument provider =
-                getProvider(event.providerId());
-
-        CatalogServiceSearchDocumentEntity catalogService =
-                getCatalogService(event.serviceItemId());
-
-        List<ProviderSearchDocument.ServiceSearchItem> services =
-                getServices(provider);
-
-        removeExistingService(
-                services,
+        ServiceUpdateContext context = prepareServiceUpdate(
+                event.providerId(),
+                event.serviceItemId(),
                 event.providerServiceId()
         );
 
-        services.add(
-                createServiceSearchItem(
-                        event.providerServiceId(),
-                        event.serviceItemId(),
-                        event.price(),
-                        event.active(),
-                        catalogService
-                )
-        );
+        context.services().add(createServiceSearchItem(
+                event.providerServiceId(),
+                event.serviceItemId(),
+                event.price(),
+                event.active(),
+                resolveServiceMode(event.eventVersion(), event.serviceMode()),
+                context.catalogService()
+        ));
 
-        saveProvider(provider, services);
+        saveProvider(context.provider(), context.services());
     }
-
-    // =========================================================
-    // UPDATED
-    // =========================================================
 
     public void handle(ProviderServiceUpdatedEvent event) {
-
-        ProviderSearchDocument provider =
-                getProvider(event.providerId());
-
-        CatalogServiceSearchDocumentEntity catalogService =
-                getCatalogService(event.serviceItemId());
-
-        List<ProviderSearchDocument.ServiceSearchItem> services =
-                getServices(provider);
-
-        removeExistingService(
-                services,
+        ServiceUpdateContext context = prepareServiceUpdate(
+                event.providerId(),
+                event.serviceItemId(),
                 event.providerServiceId()
         );
 
-        /*
-         * Keep inactive services in the projection.
-         *
-         * The active state is part of the read model.
-         * Search filtering determines whether inactive services
-         * are visible to customers.
-         */
-        services.add(
-                createServiceSearchItem(
-                        event.providerServiceId(),
-                        event.serviceItemId(),
-                        event.price(),
-                        event.active(),
-                        catalogService
-                )
-        );
+        context.services().add(createServiceSearchItem(
+                event.providerServiceId(),
+                event.serviceItemId(),
+                event.price(),
+                event.active(),
+                resolveServiceMode(event.eventVersion(), event.serviceMode()),
+                context.catalogService()
+        ));
 
-        saveProvider(provider, services);
+        saveProvider(context.provider(), context.services());
     }
-
-    // =========================================================
-    // DELETED
-    // =========================================================
 
     public void handle(ProviderServiceDeletedEvent event) {
+        ProviderSearchDocument provider = getProvider(event.providerId());
+        List<ProviderSearchDocument.ServiceSearchItem> services =
+                getServices(provider);
 
-        ProviderSearchDocument provider =
-                getProvider(event.providerId());
+        removeExistingService(services, event.providerServiceId());
+        saveProvider(provider, services);
+    }
+
+    private ServiceUpdateContext prepareServiceUpdate(
+            UUID providerId,
+            UUID serviceItemId,
+            UUID providerServiceId
+    ) {
+        ProviderSearchDocument provider = getProvider(providerId);
+        CatalogServiceSearchDocumentEntity catalogService =
+                getCatalogService(serviceItemId);
 
         List<ProviderSearchDocument.ServiceSearchItem> services =
                 getServices(provider);
 
-        removeExistingService(
-                services,
-                event.providerServiceId()
-        );
+        removeExistingService(services, providerServiceId);
 
-        saveProvider(provider, services);
+        return new ServiceUpdateContext(provider, catalogService, services);
     }
 
-    // =========================================================
-    // GET PROVIDER
-    // =========================================================
+    private String resolveServiceMode(int eventVersion, String serviceMode) {
+        if (eventVersion == 1) {
+            return "ONSITE";
+        }
+
+        if (eventVersion != 2) {
+            throw new IllegalArgumentException(
+                    "Unsupported provider service event version: " + eventVersion
+            );
+        }
+
+        if (serviceMode == null || serviceMode.isBlank()) {
+            throw new IllegalArgumentException(
+                    "serviceMode is required for provider service event version 2"
+            );
+        }
+
+        String normalized = serviceMode.trim().toUpperCase();
+
+        if (!SUPPORTED_SERVICE_MODES.contains(normalized)) {
+            throw new IllegalArgumentException(
+                    "Unsupported provider service mode: " + serviceMode
+            );
+        }
+
+        return normalized;
+    }
 
     private ProviderSearchDocument getProvider(UUID providerId) {
-
-        return providerRepository
-                .findByProviderId(providerId)
-                .orElseThrow(() ->
-                        new IllegalStateException(
-                                "Provider search document not found: "
-                                        + providerId
-                        )
-                );
+        return providerRepository.findByProviderId(providerId)
+                .orElseThrow(() -> new IllegalStateException(
+                        "Provider search document not found: " + providerId
+                ));
     }
-
-    // =========================================================
-    // GET CATALOG SERVICE
-    // =========================================================
 
     private CatalogServiceSearchDocumentEntity getCatalogService(
             UUID serviceItemId
     ) {
-
-        return catalogServiceRepository
-                .findById(serviceItemId)
-                .orElseThrow(() ->
-                        new IllegalStateException(
-                                "Catalog service projection not found: "
-                                        + serviceItemId
-                        )
-                );
+        return catalogServiceRepository.findById(serviceItemId)
+                .orElseThrow(() -> new IllegalStateException(
+                        "Catalog service projection not found: " + serviceItemId
+                ));
     }
-
-    // =========================================================
-    // GET SERVICES
-    // =========================================================
 
     private List<ProviderSearchDocument.ServiceSearchItem> getServices(
             ProviderSearchDocument provider
     ) {
-
         return provider.getServices() == null
                 ? new ArrayList<>()
                 : new ArrayList<>(provider.getServices());
     }
 
-    // =========================================================
-    // REMOVE EXISTING SERVICE
-    // =========================================================
-
     private void removeExistingService(
             List<ProviderSearchDocument.ServiceSearchItem> services,
             UUID providerServiceId
     ) {
-
         services.removeIf(service ->
                 service.providerServiceId().equals(providerServiceId)
         );
     }
-
-    // =========================================================
-    // CREATE SERVICE SEARCH ITEM
-    // =========================================================
 
     private ProviderSearchDocument.ServiceSearchItem createServiceSearchItem(
             UUID providerServiceId,
             UUID serviceItemId,
             BigDecimal price,
             boolean active,
+            String serviceMode,
             CatalogServiceSearchDocumentEntity catalogService
     ) {
-
         return new ProviderSearchDocument.ServiceSearchItem(
                 providerServiceId,
                 serviceItemId,
@@ -202,32 +172,45 @@ public class ProviderServiceEventHandler {
                 catalogService.getCategoryId(),
                 catalogService.getCategoryName(),
                 price,
-                active
+                active,
+                serviceMode
         );
     }
-
-    // =========================================================
-    // SAVE PROVIDER
-    // =========================================================
 
     private void saveProvider(
             ProviderSearchDocument provider,
             List<ProviderSearchDocument.ServiceSearchItem> services
     ) {
+        providerRepository.save(new ProviderSearchDocument(
+                provider.getProviderId(),
+                provider.getProviderName(),
+                provider.getDescription(),
+                provider.getYearsOfExperience(),
+                provider.getLocation(),
+                provider.getAddressLine1(),
+                provider.getAddressLine2(),
+                provider.getCity(),
+                provider.getState(),
+                provider.getCountry(),
+                provider.getCountryCode(),
+                provider.getPostalCode(),
+                provider.getLandmark(),
+                provider.getLatitude(),
+                provider.getLongitude(),
+                provider.getRating(),
+                provider.getReviewCount(),
+                provider.isVerified(),
+                provider.getProfilePhotoMediaId(),
+                services,
+                provider.isAccountActive(),
+                provider.getAccountStatusVersion()
+        ));
+    }
 
-        ProviderSearchDocument updatedProvider =
-                new ProviderSearchDocument(
-                        provider.getProviderId(),
-                        provider.getProviderName(),
-                        provider.getDescription(),
-                        provider.getLocation(),
-                        provider.getRating(),
-                        provider.getReviewCount(),
-                        provider.isVerified(),
-                        provider.getProfilePhotoMediaId(),
-                        services
-                );
-
-        providerRepository.save(updatedProvider);
+    private record ServiceUpdateContext(
+            ProviderSearchDocument provider,
+            CatalogServiceSearchDocumentEntity catalogService,
+            List<ProviderSearchDocument.ServiceSearchItem> services
+    ) {
     }
 }

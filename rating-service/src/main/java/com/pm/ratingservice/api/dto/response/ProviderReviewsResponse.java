@@ -9,7 +9,7 @@ public record ProviderReviewsResponse(
         UUID providerId,
         double averageRating,
         long totalRatings,
-        List<RatingResponse> content,
+        List<PublicRatingResponse> content,
         int page,
         int size,
         int totalPages,
@@ -20,7 +20,7 @@ public record ProviderReviewsResponse(
             UUID providerId,
             double averageRating,
             long totalRatings,
-            Page<RatingResponse> reviews
+            Page<PublicRatingResponse> reviews
     ) {
 
         return new ProviderReviewsResponse(

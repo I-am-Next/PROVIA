@@ -1,17 +1,22 @@
+
 server:
-  port: 4007
+  port: ${SERVER_PORT:4007}
 
 spring:
+  application:
+    name: api-gateway
+
   cloud:
     gateway:
       server:
         webflux:
           routes:
+
             # =====================
             # AUTH SERVICE
             # =====================
             - id: auth-service
-              uri: http://localhost:4002
+              uri: ${AUTH_SERVICE_URL:http://localhost:4002}
               predicates:
                 - Path=/api/v1/auth/**
 
@@ -19,7 +24,7 @@ spring:
             # USER SERVICE
             # =====================
             - id: user-service
-              uri: http://localhost:4003
+              uri: ${USER_SERVICE_URL:http://localhost:4003}
               predicates:
                 - Path=/api/v1/users/**
 
@@ -27,15 +32,25 @@ spring:
             # PROVIDER SERVICE
             # =====================
             - id: provider-service
-              uri: http://localhost:4004
+              uri: ${PROVIDER_SERVICE_URL:http://localhost:4004}
               predicates:
-                - Path=/providers/**
+                - Path=/api/v1/providers/**
+              filters:
+                - StripPrefix=2
+
+            # =====================
+            # ADMIN SERVICE
+            # =====================
+            - id: admin-service
+              uri: ${ADMIN_SERVICE_URL:http://localhost:5008}
+              predicates:
+                - Path=/api/v1/admin/**
 
             # =====================
             # SEARCH SERVICE
             # =====================
             - id: search-service
-              uri: http://localhost:5000
+              uri: ${SEARCH_SERVICE_URL:http://localhost:5000}
               predicates:
                 - Path=/api/v1/search/**
 
@@ -43,15 +58,17 @@ spring:
             # SERVICE CATALOG
             # =====================
             - id: service-catalog
-              uri: http://localhost:5006
+              uri: ${SERVICE_CATALOG_URL:http://localhost:5006}
               predicates:
-                - Path=/catalog/**
+                - Path=/api/v1/catalog/**
+              filters:
+                - StripPrefix=2
 
             # =====================
             # MEDIA STORAGE SERVICE
             # =====================
             - id: media-storage
-              uri: http://localhost:4011
+              uri: ${MEDIA_SERVICE_URL:http://localhost:4011}
               predicates:
                 - Path=/api/v1/media/**
 
@@ -59,7 +76,7 @@ spring:
             # BOOKING SERVICE
             # =====================
             - id: booking-service
-              uri: http://localhost:4001
+              uri: ${BOOKING_SERVICE_URL:http://localhost:4001}
               predicates:
                 - Path=/api/v1/bookings/**
               filters:
@@ -68,8 +85,13 @@ spring:
                 - name: Retry
                   args:
                     retries: 3
-                    statuses: BAD_GATEWAY, INTERNAL_SERVER_ERROR
-                    methods: GET, POST, PATCH
+                    statuses:
+                      - BAD_GATEWAY
+                      - INTERNAL_SERVER_ERROR
+                    methods:
+                      - GET
+                      - POST
+                      - PATCH
 
                 - name: CircuitBreaker
                   args:
@@ -80,40 +102,23 @@ spring:
             # PAYMENT SERVICE
             # =====================
             - id: payment-service
-              uri: http://localhost:4010
+              uri: ${PAYMENT_SERVICE_URL:http://localhost:4010}
               predicates:
                 - Path=/api/v1/payments/**,/api/v1/wallet/**,/api/v1/withdrawals/**
               filters:
                 - name: Retry
                   args:
-                    retries: 3
-                    statuses: BAD_GATEWAY, INTERNAL_SERVER_ERROR
-                    methods: GET, POST, PATCH
-
-            # =====================
-            # INTERNAL WITHDRAWAL
-            # =====================
-            - id: internal-withdrawal-process
-              uri: http://localhost:4010
-              predicates:
-                - Path=/api/internal/withdrawals/*/process
-
-            - id: internal-withdrawal-complete
-              uri: http://localhost:4010
-              predicates:
-                - Path=/api/internal/withdrawals/*/complete
-
-            - id: internal-withdrawal-fail
-              uri: http://localhost:4010
-              predicates:
-                - Path=/api/internal/withdrawals/*/fail
-
-
+                    retries: 2
+                    statuses:
+                      - BAD_GATEWAY
+                      - SERVICE_UNAVAILABLE
+                    methods:
+                      - GET
             # =====================
             # NOTIFICATION SERVICE
             # =====================
             - id: notification-service
-              uri: http://localhost:4009
+              uri: ${NOTIFICATION_SERVICE_URL:http://localhost:4009}
               predicates:
                 - Path=/api/v1/notifications/**
 
@@ -121,13 +126,19 @@ spring:
             # RATING SERVICE
             # =====================
             - id: rating-service
-              uri: http://localhost:4006
+              uri: ${RATING_SERVICE_URL:http://localhost:4006}
               predicates:
                 - Path=/api/v1/ratings/**
 
   circuitbreaker:
     resilience4j:
       enabled: true
+
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
 
 resilience4j:
   circuitbreaker:
@@ -154,12 +165,27 @@ resilience4j:
       paymentService:
         timeoutDuration: 10s
 
+# =====================
+# JWT VALIDATION
+# =====================
+jwt:
+  secret: ${JWT_SECRET}
+  issuer: ${JWT_ISSUER}
+  audience: ${JWT_AUDIENCE}
+
+# =====================
+# CORS
+# =====================
+app:
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
+
+# =====================
+# LOGGING
+# =====================
 logging:
   level:
-    org.springframework.cloud.gateway: TRACE
-    org.springframework.cloud.gateway.handler.RoutePredicateHandlerMapping: TRACE
-    org.springframework.cloud.gateway.filter: TRACE
-    reactor.netty: DEBUG
-
-jwt:
-  secret: dummy
+    root: INFO
+    com.pm.apigateway: INFO
+    org.springframework.cloud.gateway: INFO
+    reactor.netty: WARN

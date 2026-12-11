@@ -11,6 +11,7 @@ import com.pm.bookingservice.domain.repository.BookingStatusHistoryRepository;
 import com.pm.bookingservice.domain.repository.quote.BookingQuoteRepository;
 import com.pm.bookingservice.infrastructure.client.PaymentServiceClient;
 import com.pm.bookingservice.infrastructure.client.ProviderServiceClient;
+import com.pm.bookingservice.infrastructure.client.UserServiceClient;
 import com.pm.bookingservice.integration.dto.EscrowResponse;
 import com.pm.bookingservice.security.SecurityService;
 import org.junit.jupiter.api.BeforeEach;
@@ -57,6 +58,9 @@ class BookingServiceImplTest {
     @Mock
     private BookingStatusHistoryRepository statusHistoryRepository;
 
+    @Mock
+    private UserServiceClient userServiceClient;
+
     private BookingServiceImpl bookingService;
 
     private UUID bookingId;
@@ -77,7 +81,8 @@ class BookingServiceImplTest {
                 bookingQuoteRepository,
                 statusHistoryRepository,
                 paymentServiceClient,
-                bookingEventFactory
+                bookingEventFactory,
+                userServiceClient
         );
 
         bookingId = UUID.randomUUID();

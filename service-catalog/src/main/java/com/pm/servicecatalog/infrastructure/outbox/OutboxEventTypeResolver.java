@@ -1,20 +1,14 @@
 package com.pm.servicecatalog.infrastructure.outbox;
 
-import com.pm.contracts.catalog.CategoryCreatedEvent;
-import com.pm.contracts.catalog.CategoryDeletedEvent;
-import com.pm.contracts.catalog.CategoryUpdatedEvent;
-import com.pm.contracts.catalog.ServiceItemCreatedEvent;
-import com.pm.contracts.catalog.ServiceItemDeletedEvent;
-import com.pm.contracts.catalog.ServiceItemUpdatedEvent;
+import com.pm.contracts.catalog.*;
 import com.pm.contracts.common.DomainEvent;
+import com.pm.contracts.provider.ProviderSkillProposalReviewedEvent;
 import org.springframework.stereotype.Component;
 
 @Component
 public class OutboxEventTypeResolver {
 
-    public OutboxEventType resolve(
-            DomainEvent event
-    ) {
+    public OutboxEventType resolve(DomainEvent event) {
 
         if (event instanceof CategoryCreatedEvent) {
             return OutboxEventType.CATEGORY_CREATED;
@@ -38,6 +32,38 @@ public class OutboxEventTypeResolver {
 
         if (event instanceof ServiceItemDeletedEvent) {
             return OutboxEventType.SERVICE_ITEM_DELETED;
+        }
+
+        if (event instanceof SkillCreatedEvent) {
+            return OutboxEventType.SKILL_CREATED;
+        }
+
+        if (event instanceof SkillUpdatedEvent) {
+            return OutboxEventType.SKILL_UPDATED;
+        }
+
+        if (event instanceof SkillDeletedEvent) {
+            return OutboxEventType.SKILL_DELETED;
+        }
+
+        if (event instanceof SkillServiceMappingCreatedEvent) {
+            return OutboxEventType.SKILL_SERVICE_MAPPING_CREATED;
+        }
+
+        if (event instanceof SkillServiceMappingUpdatedEvent) {
+            return OutboxEventType.SKILL_SERVICE_MAPPING_UPDATED;
+        }
+
+        if (event instanceof SkillServiceMappingDeletedEvent) {
+            return OutboxEventType.SKILL_SERVICE_MAPPING_DELETED;
+        }
+
+        if (event instanceof ServiceQualificationRuleUpdatedEvent) {
+            return OutboxEventType.SERVICE_QUALIFICATION_RULE_UPDATED;
+        }
+
+        if (event instanceof ProviderSkillProposalReviewedEvent) {
+            return OutboxEventType.PROVIDER_SKILL_PROPOSAL_REVIEWED;
         }
 
         throw new IllegalArgumentException(

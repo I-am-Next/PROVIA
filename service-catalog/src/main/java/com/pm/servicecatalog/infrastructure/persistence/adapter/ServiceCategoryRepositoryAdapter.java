@@ -48,7 +48,7 @@ public class ServiceCategoryRepositoryAdapter
 
     @Override
     public List<ServiceCategory> findAllActive() {
-        return jpaRepository.findByActiveTrue();
+        return jpaRepository.findByActiveTrueOrderByNameAsc();
     }
 
     @Override

@@ -1,4 +1,11 @@
 package com.pm.authservice.dto.request;
 
+import jakarta.validation.constraints.NotBlank;
+
 public record LogoutRequest(
-        String refreshToken) { }
+
+        @NotBlank(message = "Refresh token is required")
+        String refreshToken
+
+) {
+}

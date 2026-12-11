@@ -2,22 +2,10 @@ package com.pm.searchservice.infrastructure.consumer;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.pm.contracts.catalog.CategoryCreatedEvent;
-import com.pm.contracts.catalog.CategoryDeletedEvent;
-import com.pm.contracts.catalog.CategoryUpdatedEvent;
-import com.pm.contracts.catalog.ServiceItemCreatedEvent;
-import com.pm.contracts.catalog.ServiceItemDeletedEvent;
-import com.pm.contracts.catalog.ServiceItemUpdatedEvent;
+import com.pm.contracts.catalog.*;
 import com.pm.contracts.common.DomainEvent;
-import com.pm.contracts.provider.ProviderCreatedEvent;
-import com.pm.contracts.provider.ProviderDeletedEvent;
-import com.pm.contracts.provider.ProviderServiceCreatedEvent;
-import com.pm.contracts.provider.ProviderServiceDeletedEvent;
-import com.pm.contracts.provider.ProviderServiceUpdatedEvent;
-import com.pm.contracts.provider.ProviderUpdatedEvent;
-import com.pm.contracts.rating.CustomerRatedEvent;
-import com.pm.contracts.rating.CustomerRatingDeletedEvent;
-import com.pm.contracts.rating.CustomerRatingUpdatedEvent;
+import com.pm.contracts.provider.*;
+import com.pm.contracts.rating.*;
 import com.pm.searchservice.infrastructure.consumer.catalog.CatalogEventHandler;
 import com.pm.searchservice.infrastructure.consumer.catalog.CatalogEventTypeResolver;
 import com.pm.searchservice.infrastructure.consumer.provider.ProviderEventHandler;
@@ -39,7 +27,8 @@ import java.util.UUID;
 @Component
 public class SearchEventProcessor {
 
-    private static final int SUPPORTED_EVENT_VERSION = 1;
+    private static final Logger log =
+            LoggerFactory.getLogger(SearchEventProcessor.class);
 
     private final ObjectMapper objectMapper;
 
@@ -62,8 +51,6 @@ public class SearchEventProcessor {
     private final String catalogCategoryTopic;
     private final String catalogServiceItemTopic;
     private final String ratingTopic;
-    private static final Logger log =
-            LoggerFactory.getLogger(SearchEventProcessor.class);
 
     public SearchEventProcessor(
             ObjectMapper objectMapper,
@@ -76,16 +63,11 @@ public class SearchEventProcessor {
             RatingEventTypeResolver ratingResolver,
             RatingEventHandler ratingHandler,
             EventInboxService inboxService,
-            @Value("${search.kafka.provider-events-topic}")
-            String providerTopic,
-            @Value("${search.kafka.provider-service-events-topic}")
-            String providerServiceTopic,
-            @Value("${search.kafka.catalog-category-events-topic}")
-            String catalogCategoryTopic,
-            @Value("${search.kafka.catalog-service-item-events-topic}")
-            String catalogServiceItemTopic,
-            @Value("${search.kafka.rating-events-topic}")
-            String ratingTopic
+            @Value("${search.kafka.provider-events-topic}") String providerTopic,
+            @Value("${search.kafka.provider-service-events-topic}") String providerServiceTopic,
+            @Value("${search.kafka.catalog-category-events-topic}") String catalogCategoryTopic,
+            @Value("${search.kafka.catalog-service-item-events-topic}") String catalogServiceItemTopic,
+            @Value("${search.kafka.rating-events-topic}") String ratingTopic
     ) {
         this.objectMapper = objectMapper;
         this.providerResolver = providerResolver;
@@ -104,268 +86,128 @@ public class SearchEventProcessor {
         this.ratingTopic = ratingTopic;
     }
 
-    public void processFromKafka(
-            String topic,
-            String message
-    ) {
+    public void processFromKafka(String topic, String message) {
         ParsedEvent parsed;
 
         try {
             parsed = parse(topic, message);
-        } catch (RuntimeException ex) {
-            log.error(
-                    "Failed to parse catalog/search event. topic={}",
-                    topic,
-                    ex
-            );
-            throw ex;
+        } catch (RuntimeException exception) {
+            log.error("Failed to parse search event. topic={}", topic, exception);
+            throw exception;
         }
 
         if (parsed == null) {
-            log.warn(
-                    "Event ignored because its type is unsupported. topic={}",
-                    topic
-            );
+            log.warn("Unsupported event ignored. topic={}", topic);
             return;
         }
 
-        log.info(
-                "Event parsed successfully. topic={}, eventType={}, " +
-                        "eventId={}, aggregateId={}, version={}",
+        Optional<UUID> processingToken = inboxService.accept(
+                parsed.eventId(),
                 topic,
                 parsed.eventType(),
-                parsed.eventId(),
+                parsed.eventVersion(),
                 parsed.aggregateId(),
-                parsed.eventVersion()
+                parsed.payload()
         );
 
-        Optional<UUID> processingToken =
-                inboxService.accept(
-                        parsed.eventId(),
-                        topic,
-                        parsed.eventType(),
-                        parsed.eventVersion(),
-                        parsed.aggregateId(),
-                        parsed.payload()
-                );
-
         if (processingToken.isEmpty()) {
-            log.warn(
-                    "Event was not claimed for processing. " +
-                            "topic={}, eventType={}, eventId={}, aggregateId={}",
-                    topic,
-                    parsed.eventType(),
-                    parsed.eventId(),
-                    parsed.aggregateId()
-            );
             return;
         }
 
         UUID token = processingToken.get();
 
         try {
-            log.info(
-                    "Dispatching event to handler. topic={}, eventType={}, " +
-                            "eventId={}, aggregateId={}",
-                    topic,
-                    parsed.eventType(),
-                    parsed.eventId(),
-                    parsed.aggregateId()
-            );
-
             dispatch(topic, parsed.event());
-
-            inboxService.markProcessed(
-                    parsed.eventId(),
-                    token
-            );
+            inboxService.markProcessed(parsed.eventId(), token);
 
             log.info(
-                    "Event processed successfully. topic={}, eventType={}, " +
-                            "eventId={}, aggregateId={}",
+                    "Search event processed. topic={}, type={}, eventId={}, aggregateId={}",
                     topic,
                     parsed.eventType(),
                     parsed.eventId(),
                     parsed.aggregateId()
             );
-
-        } catch (RuntimeException ex) {
+        } catch (RuntimeException exception) {
             log.error(
-                    "Event processing failed. topic={}, eventType={}, " +
-                            "eventId={}, aggregateId={}",
+                    "Search event processing failed. topic={}, type={}, eventId={}",
                     topic,
                     parsed.eventType(),
                     parsed.eventId(),
-                    parsed.aggregateId(),
-                    ex
+                    exception
             );
 
-            inboxService.markPending(
+            inboxService.markFailed(
                     parsed.eventId(),
-                    token
+                    token,
+                    exception.getMessage()
             );
 
-            throw ex;
+            throw exception;
         }
     }
 
-    public void processFromInbox(
-            InboxEvent inboxEvent
-    ) {
-
-        DomainEvent event =
-                deserializeStoredEvent(inboxEvent);
-
-        dispatch(
-                inboxEvent.getTopic(),
-                event
-        );
+    public void processFromInbox(InboxEvent inboxEvent) {
+        DomainEvent event = deserializeStoredEvent(inboxEvent);
+        dispatch(inboxEvent.getTopic(), event);
     }
 
-    private ParsedEvent parse(
-            String topic,
-            String message
-    ) {
-
+    private ParsedEvent parse(String topic, String message) {
         try {
-
             JsonNode root = objectMapper.readTree(message);
 
             JsonNode typeNode = root.get("type");
             JsonNode versionNode = root.get("version");
             JsonNode payloadNode = root.get("payload");
 
-            validateEnvelope(
-                    typeNode,
-                    versionNode,
-                    payloadNode
-            );
+            validateEnvelope(typeNode, versionNode, payloadNode);
 
             String eventType = typeNode.asText();
             int envelopeVersion = versionNode.asInt();
 
             Class<? extends DomainEvent> eventClass =
-                    resolveEventClass(
-                            topic,
-                            eventType
-                    );
+                    resolveEventClass(topic, eventType, envelopeVersion);
 
-            /*
-             * Unknown event types are intentionally ignored.
-             */
             if (eventClass == null) {
                 log.warn(
                         "Ignoring unsupported event type. topic={}, eventType={}",
                         topic,
-                        typeNode.asText()
+                        eventType
                 );
-
                 return null;
             }
 
-            validateEventVersion(
-                    eventType,
-                    envelopeVersion
+            validateEventVersion(eventType, envelopeVersion);
+
+            DomainEvent event = objectMapper.treeToValue(
+                    payloadNode,
+                    eventClass
             );
 
-            DomainEvent event =
-                    objectMapper.treeToValue(
-                            payloadNode,
-                            eventClass
-                    );
-
-            validateDeserializedEvent(
-                    eventType,
-                    envelopeVersion,
-                    event
-            );
-
-            /*
-             * The canonical event ID and aggregate ID come from
-             * the concrete DomainEvent payload, not the envelope root.
-             */
-            UUID eventId = event.eventId();
-            UUID aggregateId = event.aggregateId();
-
-            if (eventId == null) {
-                throw new IllegalArgumentException(
-                        "Domain event ID is missing. type="
-                                + eventType
-                );
-            }
+            validateDeserializedEvent(eventType, envelopeVersion, event);
 
             return new ParsedEvent(
-                    eventId,
+                    event.eventId(),
                     eventType,
                     envelopeVersion,
-                    aggregateId,
+                    event.aggregateId(),
                     payloadNode.toString(),
                     event
             );
-
-        } catch (Exception ex) {
-
+        } catch (Exception exception) {
             throw new RuntimeException(
-                    "Failed to parse search event. topic="
-                            + topic,
-                    ex
+                    "Failed to parse search event. topic=" + topic,
+                    exception
             );
         }
     }
 
-    private void validateDeserializedEvent(
-            String envelopeType,
-            int envelopeVersion,
-            DomainEvent event
-    ) {
-
-        if (event == null) {
-            throw new IllegalArgumentException(
-                    "Deserialized domain event is null"
-            );
-        }
-
-        if (event.eventId() == null) {
-            throw new IllegalArgumentException(
-                    "Domain event ID is missing. type="
-                            + envelopeType
-            );
-        }
-
-        if (!envelopeType.equals(event.eventType())) {
-            throw new IllegalArgumentException(
-                    "Envelope type does not match payload event type. "
-                            + "envelopeType=" + envelopeType
-                            + ", payloadType=" + event.eventType()
-            );
-        }
-
-        if (envelopeVersion != event.eventVersion()) {
-            throw new IllegalArgumentException(
-                    "Envelope version does not match payload event version. "
-                            + "type=" + envelopeType
-                            + ", envelopeVersion=" + envelopeVersion
-                            + ", payloadVersion=" + event.eventVersion()
-            );
-        }
-
-        validateEventVersion(
-                event.eventType(),
-                event.eventVersion()
-        );
-    }
-
-    private DomainEvent deserializeStoredEvent(
-            InboxEvent inboxEvent
-    ) {
-
+    private DomainEvent deserializeStoredEvent(InboxEvent inboxEvent) {
         try {
-
-            Class<? extends DomainEvent> eventClass =
-                    resolveEventClass(
-                            inboxEvent.getTopic(),
-                            inboxEvent.getEventType()
-                    );
+            Class<? extends DomainEvent> eventClass = resolveEventClass(
+                    inboxEvent.getTopic(),
+                    inboxEvent.getEventType(),
+                    inboxEvent.getEventVersion()
+            );
 
             if (eventClass == null) {
                 throw new IllegalArgumentException(
@@ -379,11 +221,10 @@ public class SearchEventProcessor {
                     inboxEvent.getEventVersion()
             );
 
-            DomainEvent event =
-                    objectMapper.readValue(
-                            inboxEvent.getPayload(),
-                            eventClass
-                    );
+            DomainEvent event = objectMapper.readValue(
+                    inboxEvent.getPayload(),
+                    eventClass
+            );
 
             validateDeserializedEvent(
                     inboxEvent.getEventType(),
@@ -393,40 +234,34 @@ public class SearchEventProcessor {
 
             if (!inboxEvent.getEventId().equals(event.eventId())) {
                 throw new IllegalArgumentException(
-                        "Stored inbox event ID does not match payload event ID. "
-                                + "inboxEventId=" + inboxEvent.getEventId()
-                                + ", payloadEventId=" + event.eventId()
+                        "Stored inbox event ID does not match payload event ID."
                 );
             }
 
             return event;
-
-        } catch (Exception ex) {
-
+        } catch (Exception exception) {
             throw new RuntimeException(
                     "Failed to deserialize inbox event: "
                             + inboxEvent.getEventId(),
-                    ex
+                    exception
             );
         }
     }
 
     private Class<? extends DomainEvent> resolveEventClass(
             String topic,
-            String eventType
+            String eventType,
+            int eventVersion
     ) {
-
         if (providerTopic.equals(topic)) {
-
             if (!providerResolver.supports(eventType)) {
                 return null;
             }
 
-            return providerResolver.resolve(eventType);
+            return providerResolver.resolve(eventType, eventVersion);
         }
 
         if (providerServiceTopic.equals(topic)) {
-
             if (!providerServiceResolver.supports(eventType)) {
                 return null;
             }
@@ -434,11 +269,8 @@ public class SearchEventProcessor {
             return providerServiceResolver.resolve(eventType);
         }
 
-        if (
-                catalogCategoryTopic.equals(topic)
-                        || catalogServiceItemTopic.equals(topic)
-        ) {
-
+        if (catalogCategoryTopic.equals(topic)
+                || catalogServiceItemTopic.equals(topic)) {
             if (!catalogResolver.supports(eventType)) {
                 return null;
             }
@@ -447,7 +279,6 @@ public class SearchEventProcessor {
         }
 
         if (ratingTopic.equals(topic)) {
-
             if (!ratingResolver.supports(eventType)) {
                 return null;
             }
@@ -460,11 +291,39 @@ public class SearchEventProcessor {
         );
     }
 
-    private void dispatch(
-            String topic,
+    private void validateDeserializedEvent(
+            String envelopeType,
+            int envelopeVersion,
             DomainEvent event
     ) {
+        if (event == null) {
+            throw new IllegalArgumentException(
+                    "Deserialized domain event is null"
+            );
+        }
 
+        if (event.eventId() == null) {
+            throw new IllegalArgumentException(
+                    "Domain event ID is missing. type=" + envelopeType
+            );
+        }
+
+        if (!envelopeType.equals(event.eventType())) {
+            throw new IllegalArgumentException(
+                    "Envelope type does not match payload event type."
+            );
+        }
+
+        if (envelopeVersion != event.eventVersion()) {
+            throw new IllegalArgumentException(
+                    "Envelope version does not match payload event version."
+            );
+        }
+
+        validateEventVersion(event.eventType(), event.eventVersion());
+    }
+
+    private void dispatch(String topic, DomainEvent event) {
         if (providerTopic.equals(topic)) {
             dispatchProvider(event);
             return;
@@ -475,10 +334,8 @@ public class SearchEventProcessor {
             return;
         }
 
-        if (
-                catalogCategoryTopic.equals(topic)
-                        || catalogServiceItemTopic.equals(topic)
-        ) {
+        if (catalogCategoryTopic.equals(topic)
+                || catalogServiceItemTopic.equals(topic)) {
             dispatchCatalog(event);
             return;
         }
@@ -493,98 +350,71 @@ public class SearchEventProcessor {
         );
     }
 
-    private void dispatchProvider(
-            DomainEvent event
-    ) {
-
+    private void dispatchProvider(DomainEvent event) {
         switch (event) {
-
             case ProviderCreatedEvent created ->
                     providerHandler.handle(created);
-
             case ProviderUpdatedEvent updated ->
                     providerHandler.handle(updated);
-
+            case ProviderUpdatedEventV2 updated ->
+                    providerHandler.handle(updated);
             case ProviderDeletedEvent deleted ->
                     providerHandler.handle(deleted);
-
+            case ProviderOperatingLocationUpdatedEvent updated ->
+                    providerHandler.handle(updated);
+            case ProviderOperatingLocationDeletedEvent deleted ->
+                    providerHandler.handle(deleted);
+            case ProviderAccountStatusUpdatedEvent statusUpdated ->
+                    providerHandler.handle(statusUpdated);
             default -> throw unsupported(event);
         }
     }
 
-    private void dispatchProviderService(
-            DomainEvent event
-    ) {
-
+    private void dispatchProviderService(DomainEvent event) {
         switch (event) {
-
             case ProviderServiceCreatedEvent created ->
                     providerServiceHandler.handle(created);
-
             case ProviderServiceUpdatedEvent updated ->
                     providerServiceHandler.handle(updated);
-
             case ProviderServiceDeletedEvent deleted ->
                     providerServiceHandler.handle(deleted);
-
             default -> throw unsupported(event);
         }
     }
 
-    private void dispatchCatalog(
-            DomainEvent event
-    ) {
-
+    private void dispatchCatalog(DomainEvent event) {
         switch (event) {
-
             case CategoryCreatedEvent created ->
                     catalogHandler.handle(created);
-
             case CategoryUpdatedEvent updated ->
                     catalogHandler.handle(updated);
-
             case CategoryDeletedEvent deleted ->
                     catalogHandler.handle(deleted);
-
             case ServiceItemCreatedEvent created ->
                     catalogHandler.handle(created);
-
             case ServiceItemUpdatedEvent updated ->
                     catalogHandler.handle(updated);
-
             case ServiceItemDeletedEvent deleted ->
                     catalogHandler.handle(deleted);
-
             default -> throw unsupported(event);
         }
     }
 
-    private void dispatchRating(
-            DomainEvent event
-    ) {
-
+    private void dispatchRating(DomainEvent event) {
         switch (event) {
-
             case CustomerRatedEvent created ->
                     ratingHandler.handle(created);
-
             case CustomerRatingUpdatedEvent updated ->
                     ratingHandler.handle(updated);
-
             case CustomerRatingDeletedEvent deleted ->
                     ratingHandler.handle(deleted);
-
             default -> throw unsupported(event);
         }
     }
 
-    private RuntimeException unsupported(
-            DomainEvent event
-    ) {
-
+    private RuntimeException unsupported(DomainEvent event) {
         return new IllegalArgumentException(
-                "Unsupported Search event: "
-                        + event.getClass().getName()
+                "Unsupported Search event: " + event.getClass().getName()
         );
     }
 
@@ -593,33 +423,24 @@ public class SearchEventProcessor {
             JsonNode versionNode,
             JsonNode payloadNode
     ) {
-
-        if (
-                typeNode == null
-                        || typeNode.isNull()
-                        || !typeNode.isTextual()
-                        || typeNode.asText().isBlank()
-        ) {
-            throw new IllegalArgumentException(
-                    "Event type is missing"
-            );
+        if (typeNode == null
+                || typeNode.isNull()
+                || !typeNode.isTextual()
+                || typeNode.asText().isBlank()) {
+            throw new IllegalArgumentException("Event type is missing");
         }
 
-        if (
-                versionNode == null
-                        || versionNode.isNull()
-                        || !versionNode.canConvertToInt()
-        ) {
+        if (versionNode == null
+                || versionNode.isNull()
+                || !versionNode.canConvertToInt()) {
             throw new IllegalArgumentException(
                     "Event version is missing or invalid"
             );
         }
 
-        if (
-                payloadNode == null
-                        || payloadNode.isNull()
-                        || !payloadNode.isObject()
-        ) {
+        if (payloadNode == null
+                || payloadNode.isNull()
+                || !payloadNode.isObject()) {
             throw new IllegalArgumentException(
                     "Event payload is missing or invalid"
             );
@@ -630,14 +451,36 @@ public class SearchEventProcessor {
             String eventType,
             int eventVersion
     ) {
+        boolean supported = switch (eventType) {
+            case "PROVIDER_UPDATED",
+                 "PROVIDER_SERVICE_CREATED",
+                 "PROVIDER_SERVICE_UPDATED" ->
+                    eventVersion == 1 || eventVersion == 2;
 
-        if (eventVersion != SUPPORTED_EVENT_VERSION) {
+            case "PROVIDER_OPERATING_LOCATION_UPDATED",
+                 "PROVIDER_OPERATING_LOCATION_DELETED",
+                 "PROVIDER_SERVICE_DELETED",
+                 "PROVIDER_CREATED",
+                 "PROVIDER_DELETED",
+                 "PROVIDER_ACCOUNT_STATUS_UPDATED",
+                 "CATEGORY_CREATED",
+                 "CATEGORY_UPDATED",
+                 "CATEGORY_DELETED",
+                 "SERVICE_ITEM_CREATED",
+                 "SERVICE_ITEM_UPDATED",
+                 "SERVICE_ITEM_DELETED",
+                 "CUSTOMER_RATED",
+                 "CUSTOMER_RATING_UPDATED",
+                 "CUSTOMER_RATING_DELETED" ->
+                    eventVersion == 1;
+
+            default -> false;
+        };
+
+        if (!supported) {
             throw new IllegalArgumentException(
-                    "Unsupported event version. "
-                            + "type=" + eventType
-                            + ", version=" + eventVersion
-                            + ", supportedVersion="
-                            + SUPPORTED_EVENT_VERSION
+                    "Unsupported event version. type="
+                            + eventType + ", version=" + eventVersion
             );
         }
     }

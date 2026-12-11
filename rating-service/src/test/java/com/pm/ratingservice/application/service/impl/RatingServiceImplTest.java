@@ -6,6 +6,8 @@ import com.pm.contracts.rating.CustomerRatingUpdatedEvent;
 import com.pm.ratingservice.api.dto.request.CreateRatingRequest;
 import com.pm.ratingservice.api.dto.request.UpdateRatingRequest;
 import com.pm.ratingservice.api.dto.response.BookingRatingContextResponse;
+import com.pm.ratingservice.api.dto.response.ProviderReviewsResponse;
+import com.pm.ratingservice.api.dto.response.PublicRatingResponse;
 import com.pm.ratingservice.api.dto.response.RatingResponse;
 import com.pm.ratingservice.application.port.BookingGateway;
 import com.pm.ratingservice.application.port.OutboxDomainEventPublisher;
@@ -26,7 +28,10 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -936,6 +941,70 @@ class RatingServiceImplTest {
                 event.eventType()
         );
     }
+
+    @Test
+    void shouldReturnPrivacySafePublicProviderReviews() {
+
+        Rating rating = createRatingEntity(
+                bookingId,
+                customerId,
+                providerId,
+                5,
+                "Excellent service"
+        );
+
+        when(
+                ratingRepository.getStatistics(
+                        providerId,
+                        ReviewerRole.PROVIDER
+                )
+        ).thenReturn(
+                new RatingRepository.RatingStatistics(
+                        4.8,
+                        25
+                )
+        );
+
+        when(
+                ratingRepository.findByRevieweeUserIdAndRevieweeRole(
+                        providerId,
+                        ReviewerRole.PROVIDER,
+                        PageRequest.of(0, 10)
+                )
+        ).thenReturn(
+                new PageImpl<>(
+                        List.of(rating),
+                        PageRequest.of(0, 10),
+                        1
+                )
+        );
+
+        ProviderReviewsResponse response =
+                ratingService.getProviderReviews(
+                        providerId,
+                        PageRequest.of(0, 10)
+                );
+
+        assertEquals(providerId, response.providerId());
+        assertEquals(4.8, response.averageRating());
+        assertEquals(25L, response.totalRatings());
+
+        assertEquals(1, response.content().size());
+
+        PublicRatingResponse publicReview =
+                response.content().get(0);
+
+        assertEquals(ratingId, publicReview.id());
+        assertEquals(ReviewerRole.CUSTOMER, publicReview.reviewerRole());
+        assertEquals(5, publicReview.score());
+        assertEquals("Excellent service", publicReview.comment());
+
+        assertEquals(0, response.page());
+        assertEquals(10, response.size());
+        assertEquals(1, response.totalPages());
+        assertEquals(1L, response.totalElements());
+    }
+
 
     // =========================================================
     // TEST DATA HELPERS

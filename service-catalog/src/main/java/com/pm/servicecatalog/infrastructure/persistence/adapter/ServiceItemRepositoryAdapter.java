@@ -37,6 +37,11 @@ public class ServiceItemRepositoryAdapter
     }
 
     @Override
+    public List<ServiceItem> findAll() {
+        return jpaRepository.findAll();
+    }
+
+    @Override
     public List<ServiceItem> findByCategoryId(UUID categoryId) {
         return jpaRepository.findByCategoryId(categoryId);
     }

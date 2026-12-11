@@ -3,6 +3,7 @@ package com.pm.ratingservice.config;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -45,11 +46,23 @@ public class SecurityConfig {
 
                 .authorizeHttpRequests(auth ->
                         auth
+                                // Public provider rating summary.
                                 .requestMatchers(
-                                        "/api/v1/ratings/provider/**"
+                                        HttpMethod.GET,
+                                        "/api/v1/ratings/providers/*/summary"
                                 )
                                 .permitAll()
 
+                                // Public provider reviews.
+                                // Sensitive reviewer and booking identifiers
+                                // must be excluded by the response DTO.
+                                .requestMatchers(
+                                        HttpMethod.GET,
+                                        "/api/v1/ratings/providers/*/reviews"
+                                )
+                                .permitAll()
+
+                                // All other endpoints require JWT.
                                 .anyRequest()
                                 .authenticated()
                 )
@@ -73,11 +86,9 @@ public class SecurityConfig {
 
         converter.setJwtGrantedAuthoritiesConverter(jwt -> {
 
-            String role =
-                    jwt.getClaimAsString("role");
+            String role = jwt.getClaimAsString("role");
 
             if (role != null) {
-
                 return List.of(
                         new SimpleGrantedAuthority(
                                 "ROLE_" + role

@@ -1,6 +1,7 @@
 package com.pm.userservice.controller;
 
 import com.pm.userservice.api.dto.DeviceTokenRequest;
+import com.pm.userservice.api.dto.UserLocationUpdateRequest;
 import com.pm.userservice.api.dto.UserProfileResponse;
 import com.pm.userservice.api.dto.UserProfileUpdateRequest;
 import com.pm.userservice.application.service.DeviceTokenService;
@@ -32,7 +33,6 @@ public class UserProfileController {
     public ResponseEntity<UserProfileResponse> getMyProfile(
             @AuthenticationPrincipal Jwt jwt
     ) {
-
         String authUserId = jwt.getSubject();
 
         return ResponseEntity.ok(
@@ -45,11 +45,25 @@ public class UserProfileController {
             @AuthenticationPrincipal Jwt jwt,
             @RequestBody UserProfileUpdateRequest request
     ) {
-
         String authUserId = jwt.getSubject();
 
         return ResponseEntity.ok(
                 userProfileService.updateMyProfile(
+                        authUserId,
+                        request
+                )
+        );
+    }
+
+    @PutMapping("/me/location")
+    public ResponseEntity<UserProfileResponse> updateMyLocation(
+            @AuthenticationPrincipal Jwt jwt,
+            @Valid @RequestBody UserLocationUpdateRequest request
+    ) {
+        String authUserId = jwt.getSubject();
+
+        return ResponseEntity.ok(
+                userProfileService.updateMyLocation(
                         authUserId,
                         request
                 )
@@ -61,7 +75,6 @@ public class UserProfileController {
             @AuthenticationPrincipal Jwt jwt,
             @Valid @RequestBody DeviceTokenRequest request
     ) {
-
         UUID userId = UUID.fromString(jwt.getSubject());
 
         deviceTokenService.registerDevice(
@@ -77,7 +90,6 @@ public class UserProfileController {
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable String deviceToken
     ) {
-
         UUID userId = UUID.fromString(jwt.getSubject());
 
         deviceTokenService.removeDevice(

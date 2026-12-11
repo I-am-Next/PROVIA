@@ -38,23 +38,28 @@ public class PendingEventReplayService {
     )
     public void replayPendingEvents() {
 
+        // Recover abandoned processing leases first.
         inboxService.requeueStaleProcessing();
 
+        // Only retrieve events whose backoff has expired.
         List<InboxEvent> events =
-                inboxRepository
-                        .findTop100ByStatusOrderByReceivedAtAsc(
-                                InboxEventStatus.PENDING
-                        );
+                inboxRepository.findReadyForReplay();
+
+        if (events.isEmpty()) {
+            return;
+        }
+
+        log.info(
+                "Found pending Search events ready for replay. count={}",
+                events.size()
+        );
 
         for (InboxEvent event : events) {
-
             replay(event);
         }
     }
 
-    private void replay(
-            InboxEvent event
-    ) {
+    private void replay(InboxEvent event) {
 
         Optional<UUID> token =
                 inboxService.claimForReplay(
@@ -65,42 +70,47 @@ public class PendingEventReplayService {
             return;
         }
 
-        UUID processingToken =
-                token.get();
+        UUID processingToken = token.get();
 
         try {
 
-            eventProcessor.processFromInbox(
-                    event
-            );
+            eventProcessor.processFromInbox(event);
 
             inboxService.markProcessed(
                     event.getEventId(),
                     processingToken
             );
 
+            log.info(
+                    "Pending Search event replay succeeded. " +
+                            "eventId={}, topic={}, type={}",
+                    event.getEventId(),
+                    event.getTopic(),
+                    event.getEventType()
+            );
+
         } catch (Exception ex) {
 
             try {
 
-                inboxService.markPending(
+                inboxService.markFailed(
                         event.getEventId(),
-                        processingToken
+                        processingToken,
+                        ex.getMessage()
                 );
 
             } catch (Exception stateException) {
 
                 log.error(
-                        "Failed to return inbox event to PENDING. "
-                                + "eventId={}",
+                        "Unable to record failed replay state. eventId={}",
                         event.getEventId(),
                         stateException
                 );
             }
 
-            log.warn(
-                    "Pending Search event replay failed. "
-                            + "eventId={}, topic={}, type={}",
+            log.error(
+                    "Pending Search event replay failed. " +
+                            "eventId={}, topic={}, type={}",
                     event.getEventId(),
                     event.getTopic(),
                     event.getEventType(),

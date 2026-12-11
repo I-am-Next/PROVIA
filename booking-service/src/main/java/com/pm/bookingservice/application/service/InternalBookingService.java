@@ -8,4 +8,9 @@ public interface InternalBookingService {
 
     InternalBookingResponse getBooking(UUID bookingId);
 
+    boolean canUserAccessBookingMedia(
+            UUID bookingId,
+            UUID mediaId,
+            UUID userId
+    );
 }

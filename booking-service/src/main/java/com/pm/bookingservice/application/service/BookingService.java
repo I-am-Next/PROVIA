@@ -81,6 +81,8 @@ public interface BookingService {
 
     BookingSummaryResponse getClientBookingSummary();
 
+    ProviderBookingSummaryResponse getProviderBookingSummary();
+
     List<BookingResponse> listUpcomingClientBookings();
 
     List<BookingResponse> listRecentClientBookings();
@@ -90,6 +92,9 @@ public interface BookingService {
 
     BookingRatingContextResponse getRatingContext(
             UUID bookingId
+    );
+    Page<BookingResponse> listProviderJobHistory(
+            Pageable pageable
     );
 
 }

@@ -1,10 +1,7 @@
 package com.pm.bookingservice.api.error;
 
 import com.pm.bookingservice.api.response.ApiResponse;
-import com.pm.bookingservice.domain.exception.BookingAccessDeniedException;
-import com.pm.bookingservice.domain.exception.BookingNotFoundException;
-import com.pm.bookingservice.domain.exception.InvalidBookingStateException;
-import com.pm.bookingservice.domain.exception.UserNotAuthenticatedException;
+import com.pm.bookingservice.domain.exception.*;
 import jakarta.validation.ConstraintViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -144,6 +141,16 @@ public class GlobalExceptionHandler {
         );
     }
 
+    @ExceptionHandler(ProviderNotEligibleForServiceException.class)
+    public ResponseEntity<ApiResponse<Void>> handleProviderNotEligible(
+            ProviderNotEligibleForServiceException ex
+    ) {
+        return build(
+                HttpStatus.CONFLICT,
+                "PROVIDER_NOT_ELIGIBLE",
+                ex.getMessage()
+        );
+    }
 
 
     private ResponseEntity<ApiResponse<Void>> build(

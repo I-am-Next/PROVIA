@@ -6,5 +6,7 @@ public enum InboxEventStatus {
 
     PROCESSING,
 
-    PROCESSED
+    PROCESSED,
+
+    DEAD_LETTER
 }

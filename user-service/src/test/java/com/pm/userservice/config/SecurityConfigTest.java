@@ -59,7 +59,14 @@ class SecurityConfigTest {
                         "Emmanuel",
                         "Nde",
                         "08012345678",
-                        Instant.now()
+                        Instant.now(),
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null
                 );
 
         when(userProfileService.getMyProfile(authUserId))

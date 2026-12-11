@@ -1,4 +1,3 @@
-
 package com.pm.servicecatalog.infrastructure.outbox;
 
 import com.pm.servicecatalog.infrastructure.kafka.CatalogEventProducer;
@@ -33,13 +32,6 @@ public class OutboxEventPublisher {
         this.producer = producer;
     }
 
-    /**
-     * The scheduled method intentionally has no @Transactional.
-     *
-     * Database claims and status changes are handled by a separate
-     * Spring bean. Kafka network calls therefore happen outside
-     * those database transactions.
-     */
     @Scheduled(fixedDelay = 5000)
     public void publishEvents() {
 
@@ -65,22 +57,14 @@ public class OutboxEventPublisher {
         UUID eventId = event.getId();
 
         try {
-            byte[] payload = event.getPayload()
-                    .getBytes(StandardCharsets.UTF_8);
-
             SendResult<String, byte[]> result =
                     sendEvent(event).get(
                             SEND_TIMEOUT_SECONDS,
                             TimeUnit.SECONDS
                     );
 
-            RecordMetadata metadata =
-                    result.getRecordMetadata();
+            RecordMetadata metadata = result.getRecordMetadata();
 
-            /*
-             * Kafka has acknowledged the send. Mark the event
-             * processed in a new, short database transaction.
-             */
             transactionService.markProcessed(eventId);
 
             log.info(
@@ -95,7 +79,7 @@ public class OutboxEventPublisher {
                     metadata.offset()
             );
 
-        } catch (Exception ex) {
+        } catch (Exception exception) {
             log.error(
                     "Failed to publish catalog outbox event. " +
                             "id={}, type={}, aggregateType={}, retryCount={}",
@@ -103,17 +87,12 @@ public class OutboxEventPublisher {
                     event.getEventType(),
                     event.getAggregateType(),
                     event.getRetryCount(),
-                    ex
+                    exception
             );
 
             try {
                 transactionService.scheduleRetry(eventId);
             } catch (Exception statusException) {
-                /*
-                 * If PostgreSQL is unavailable, the status update
-                 * can fail too. Leave recovery to the outbox
-                 * recovery mechanism rather than hiding this error.
-                 */
                 log.error(
                         "Could not schedule retry for catalog outbox event. id={}",
                         eventId,
@@ -130,6 +109,7 @@ public class OutboxEventPublisher {
                 .getBytes(StandardCharsets.UTF_8);
 
         return switch (event.getAggregateType()) {
+
             case "CATEGORY" ->
                     producer.publishCategoryEvent(
                             event.getEventType(),
@@ -139,6 +119,27 @@ public class OutboxEventPublisher {
 
             case "SERVICE_ITEM" ->
                     producer.publishServiceItemEvent(
+                            event.getEventType(),
+                            event.getAggregateId(),
+                            payload
+                    );
+
+            case "SKILL" ->
+                    producer.publishSkillEvent(
+                            event.getEventType(),
+                            event.getAggregateId(),
+                            payload
+                    );
+
+            case "SKILL_SERVICE_MAPPING" ->
+                    producer.publishSkillServiceMappingEvent(
+                            event.getEventType(),
+                            event.getAggregateId(),
+                            payload
+                    );
+
+            case "PROVIDER_SKILL_PROPOSAL" ->
+                    producer.publishProviderSkillProposalReviewedEvent(
                             event.getEventType(),
                             event.getAggregateId(),
                             payload

@@ -1,4 +1,3 @@
-
 package com.pm.searchservice.api.dto.response;
 
 import com.pm.searchservice.domain.model.ProviderSearchDocument;
@@ -11,7 +10,20 @@ public record ProviderSearchResponse(
         UUID providerId,
         String providerName,
         String description,
+        Integer yearsOfExperience,
+
         String location,
+        String addressLine1,
+        String addressLine2,
+        String city,
+        String state,
+        String country,
+        String countryCode,
+        String postalCode,
+        String landmark,
+        BigDecimal latitude,
+        BigDecimal longitude,
+
         BigDecimal rating,
         int reviewCount,
         boolean verified,
@@ -34,28 +46,36 @@ public record ProviderSearchResponse(
     public static ProviderSearchResponse from(
             ProviderSearchDocument document
     ) {
-
         List<ServiceResponse> services =
                 document.getServices()
                         .stream()
-                        .map(service ->
-                                new ServiceResponse(
-                                        service.providerServiceId(),
-                                        service.serviceItemId(),
-                                        service.serviceName(),
-                                        service.categoryId(),
-                                        service.categoryName(),
-                                        service.price(),
-                                        service.active()
-                                )
-                        )
+                        .map(service -> new ServiceResponse(
+                                service.providerServiceId(),
+                                service.serviceItemId(),
+                                service.serviceName(),
+                                service.categoryId(),
+                                service.categoryName(),
+                                service.price(),
+                                service.active()
+                        ))
                         .toList();
 
         return new ProviderSearchResponse(
                 document.getProviderId(),
                 document.getProviderName(),
                 document.getDescription(),
+                document.getYearsOfExperience(),
                 document.getLocation(),
+                document.getAddressLine1(),
+                document.getAddressLine2(),
+                document.getCity(),
+                document.getState(),
+                document.getCountry(),
+                document.getCountryCode(),
+                document.getPostalCode(),
+                document.getLandmark(),
+                document.getLatitude(),
+                document.getLongitude(),
                 document.getRating(),
                 document.getReviewCount(),
                 document.isVerified(),

@@ -1,6 +1,7 @@
 package com.pm.bookingservice.presentation.controller;
 
 import com.pm.bookingservice.application.dto.response.BookingResponse;
+import com.pm.bookingservice.application.dto.response.ProviderBookingSummaryResponse;
 import com.pm.bookingservice.application.service.BookingService;
 import com.pm.bookingservice.application.dto.request.quote.CreateQuoteRequest;
 import com.pm.bookingservice.application.dto.response.quote.BookingQuoteResponse;
@@ -173,6 +174,27 @@ public class ProviderJobController {
 
         );
 
+    }
+
+    /**
+     * Provider booking dashboard summary.
+     */
+    @GetMapping("/summary")
+    public ProviderBookingSummaryResponse summary() {
+        return service.getProviderBookingSummary();
+    }
+
+    /**
+     * Provider's historical jobs.
+     *
+     * Includes terminal bookings older than the 24-hour
+     * active-list retention period.
+     */
+    @GetMapping("/history")
+    public Page<BookingResponse> history(
+            Pageable pageable
+    ) {
+        return service.listProviderJobHistory(pageable);
     }
 
 

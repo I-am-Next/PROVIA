@@ -23,6 +23,12 @@ public class StorageProperties {
     private Document document =
             new Document();
 
+    private BookingAttachment bookingAttachment =
+            new BookingAttachment();
+
+    private ChatAttachment chatAttachment =
+            new ChatAttachment();
+
     public String getProvider() {
         return provider;
     }
@@ -83,6 +89,26 @@ public class StorageProperties {
         this.document = document;
     }
 
+    public BookingAttachment getBookingAttachment() {
+        return bookingAttachment;
+    }
+
+    public void setBookingAttachment(
+            BookingAttachment bookingAttachment
+    ) {
+        this.bookingAttachment = bookingAttachment;
+    }
+
+    public ChatAttachment getChatAttachment() {
+        return chatAttachment;
+    }
+
+    public void setChatAttachment(
+            ChatAttachment chatAttachment
+    ) {
+        this.chatAttachment = chatAttachment;
+    }
+
     public static class Local {
 
         private String uploadDir =
@@ -140,6 +166,11 @@ public class StorageProperties {
 
         private String documentsPrefix =
                 "documents";
+        private String bookingAttachmentsPrefix =
+                "booking-attachments";
+
+        private String chatAttachmentsPrefix =
+                "chat-attachments";
 
         public String getBucket() {
             return bucket;
@@ -246,6 +277,27 @@ public class StorageProperties {
             this.documentsPrefix =
                     documentsPrefix;
         }
+
+        public String getBookingAttachmentsPrefix() {
+            return bookingAttachmentsPrefix;
+        }
+
+        public void setBookingAttachmentsPrefix(
+                String bookingAttachmentsPrefix
+        ) {
+            this.bookingAttachmentsPrefix = bookingAttachmentsPrefix;
+        }
+
+        public String getChatAttachmentsPrefix() {
+            return chatAttachmentsPrefix;
+        }
+
+        public void setChatAttachmentsPrefix(
+                String chatAttachmentsPrefix
+        ) {
+            this.chatAttachmentsPrefix = chatAttachmentsPrefix;
+        }
+
     }
 
     public static class ProfilePhoto {
@@ -358,6 +410,70 @@ public class StorageProperties {
         ) {
             this.allowedContentTypes =
                     allowedContentTypes;
+        }
+    }
+
+    public static class BookingAttachment {
+
+        private long maxSizeBytes = 10 * 1024 * 1024;
+
+        private List<String> allowedContentTypes =
+                new ArrayList<>(
+                        List.of(
+                                "image/jpeg",
+                                "image/png",
+                                "image/webp"
+                        )
+                );
+
+        public long getMaxSizeBytes() {
+            return maxSizeBytes;
+        }
+
+        public void setMaxSizeBytes(long maxSizeBytes) {
+            this.maxSizeBytes = maxSizeBytes;
+        }
+
+        public List<String> getAllowedContentTypes() {
+            return allowedContentTypes;
+        }
+
+        public void setAllowedContentTypes(
+                List<String> allowedContentTypes
+        ) {
+            this.allowedContentTypes = allowedContentTypes;
+        }
+    }
+
+    public static class ChatAttachment {
+
+        private long maxSizeBytes = 10 * 1024 * 1024;
+
+        private List<String> allowedContentTypes =
+                new ArrayList<>(
+                        List.of(
+                                "image/jpeg",
+                                "image/png",
+                                "image/webp"
+                        )
+                );
+
+        public long getMaxSizeBytes() {
+            return maxSizeBytes;
+        }
+
+        public void setMaxSizeBytes(long maxSizeBytes) {
+            this.maxSizeBytes = maxSizeBytes;
+        }
+
+        public List<String> getAllowedContentTypes() {
+            return allowedContentTypes;
+        }
+
+        public void setAllowedContentTypes(
+                List<String> allowedContentTypes
+        ) {
+            this.allowedContentTypes = allowedContentTypes;
         }
     }
 }

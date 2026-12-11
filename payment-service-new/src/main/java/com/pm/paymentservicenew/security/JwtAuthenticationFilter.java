@@ -6,7 +6,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -17,74 +16,55 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtUtil jwtUtil;
 
-    public JwtAuthenticationFilter(
-
-            JwtUtil jwtUtil
-
-    ) {
-
+    public JwtAuthenticationFilter(JwtUtil jwtUtil) {
         this.jwtUtil = jwtUtil;
+    }
 
+    @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        return request.getServletPath().startsWith("/api/internal/");
     }
 
     @Override
     protected void doFilterInternal(
-
             HttpServletRequest request,
-
             HttpServletResponse response,
-
             FilterChain filterChain
-
     ) throws ServletException, IOException {
 
-        String authorizationHeader = request.getHeader(
-
-                "Authorization"
-
-        );
+        String authorizationHeader =
+                request.getHeader("Authorization");
 
         if (authorizationHeader == null
                 || !authorizationHeader.startsWith("Bearer ")) {
-
-            filterChain.doFilter(
-
-                    request,
-
-                    response
-
-            );
-
+            filterChain.doFilter(request, response);
             return;
-
         }
 
-        String token = authorizationHeader.substring(7);
+        String token = authorizationHeader.substring(7).trim();
 
-        if (!jwtUtil.validateToken(token)) {
+        if (token.isBlank() || !jwtUtil.validateToken(token)) {
+            SecurityContextHolder.clearContext();
 
-            response.setStatus(
-
-                    HttpServletResponse.SC_UNAUTHORIZED
-
-            );
-
+            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+            response.setHeader("Cache-Control", "no-store");
             return;
-
         }
 
-        Authentication authentication = jwtUtil.getAuthentication(token);
+        try {
+            Authentication authentication =
+                    jwtUtil.getAuthentication(token);
 
-        SecurityContextHolder.getContext().setAuthentication(authentication);
+            SecurityContextHolder.getContext()
+                    .setAuthentication(authentication);
 
-        filterChain.doFilter(
+            filterChain.doFilter(request, response);
 
-                request,
+        } catch (IllegalArgumentException exception) {
+            SecurityContextHolder.clearContext();
 
-                response
-
-        );
-
+            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+            response.setHeader("Cache-Control", "no-store");
+        }
     }
-
 }

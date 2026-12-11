@@ -4,6 +4,8 @@ public enum MediaType {
 
     PROFILE_PHOTO,
     PORTFOLIO_IMAGE,
-    DOCUMENT
+    DOCUMENT,
+    BOOKING_ATTACHMENT,
+    CHAT_ATTACHMENT
 
 }

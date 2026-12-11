@@ -1,10 +1,12 @@
-
 package com.pm.paymentservicenew.domain.repository;
 
 import com.pm.paymentservicenew.domain.model.escrow.EscrowRelease;
 import com.pm.paymentservicenew.domain.model.escrow.EscrowReleaseType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
 
@@ -23,13 +25,19 @@ public interface EscrowReleaseRepository
             UUID providerId
     );
 
-    /**
-     * Finds the existing release for a particular business operation.
-     * The escrow lock in EscrowRepository protects this check from
-     * concurrent release requests.
-     */
     List<EscrowRelease> findByBookingIdAndReleaseType(
             UUID bookingId,
             EscrowReleaseType releaseType
+    );
+
+    @Query("""
+            SELECT COALESCE(SUM(r.amount), 0)
+            FROM EscrowRelease r
+            WHERE r.providerId = :providerId
+              AND r.releaseType = :releaseType
+            """)
+    BigDecimal sumAmountByProviderIdAndReleaseType(
+            @Param("providerId") UUID providerId,
+            @Param("releaseType") EscrowReleaseType releaseType
     );
 }

@@ -554,6 +554,46 @@ class BookingTest {
         );
     }
 
+
+    @Test
+    void shouldExpireRequestedBooking() {
+
+        Booking booking = createValidBooking();
+
+        booking.expire();
+
+        assertEquals(
+                BookingStatus.EXPIRED,
+                booking.getStatus()
+        );
+
+        assertNotNull(
+                booking.getTerminalAt(),
+                "Expired bookings must have a terminal timestamp"
+        );
+    }
+
+    @Test
+    void shouldNotExpireBookingAfterProviderAcceptsIt() {
+
+        Booking booking = createValidBooking();
+
+        booking.accept();
+
+        assertThrows(
+                InvalidBookingStateException.class,
+                booking::expire
+        );
+
+        assertEquals(
+                BookingStatus.AWAITING_QUOTE,
+                booking.getStatus()
+        );
+
+        assertNull(booking.getTerminalAt());
+    }
+
+
     @Test
     void shouldNotUpdateBookingAfterQuoteIsSent() {
 

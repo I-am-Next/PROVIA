@@ -20,11 +20,10 @@ public class ServiceItem extends BaseEntity {
     @Column(nullable = false)
     private boolean active = true;
 
-    @Column(nullable = false)
+    @Column(name = "category_id", nullable = false)
     private UUID categoryId;
 
     protected ServiceItem() {
-        // JPA
     }
 
     private ServiceItem(
@@ -32,9 +31,9 @@ public class ServiceItem extends BaseEntity {
             String description,
             UUID categoryId
     ) {
-        this.name = name;
-        this.description = description;
-        this.categoryId = categoryId;
+        setName(name);
+        setDescription(description);
+        this.categoryId = requireCategoryId(categoryId);
         this.active = true;
     }
 
@@ -43,24 +42,7 @@ public class ServiceItem extends BaseEntity {
             String description,
             UUID categoryId
     ) {
-
-        if (name == null || name.isBlank()) {
-            throw new IllegalArgumentException(
-                    "Service name cannot be empty"
-            );
-        }
-
-        if (categoryId == null) {
-            throw new IllegalArgumentException(
-                    "Category ID is required"
-            );
-        }
-
-        return new ServiceItem(
-                name,
-                description,
-                categoryId
-        );
+        return new ServiceItem(name, description, categoryId);
     }
 
     public void update(
@@ -68,22 +50,9 @@ public class ServiceItem extends BaseEntity {
             String description,
             UUID categoryId
     ) {
-
-        if (name == null || name.isBlank()) {
-            throw new IllegalArgumentException(
-                    "Service name cannot be empty"
-            );
-        }
-
-        if (categoryId == null) {
-            throw new IllegalArgumentException(
-                    "Category ID is required"
-            );
-        }
-
-        this.name = name;
-        this.description = description;
-        this.categoryId = categoryId;
+        setName(name);
+        setDescription(description);
+        this.categoryId = requireCategoryId(categoryId);
     }
 
     public void deactivate() {
@@ -92,6 +61,30 @@ public class ServiceItem extends BaseEntity {
 
     public void activate() {
         this.active = true;
+    }
+
+    private void setName(String value) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Service name cannot be empty"
+            );
+        }
+        this.name = value.trim();
+    }
+
+    private void setDescription(String value) {
+        this.description = value == null || value.isBlank()
+                ? null
+                : value.trim();
+    }
+
+    private static UUID requireCategoryId(UUID value) {
+        if (value == null) {
+            throw new IllegalArgumentException(
+                    "Category ID is required"
+            );
+        }
+        return value;
     }
 
     public UUID getId() {

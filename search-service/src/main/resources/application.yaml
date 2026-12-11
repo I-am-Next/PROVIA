@@ -58,6 +58,14 @@ search:
   inbox:
     replay-delay: 10000
 
+    max-attempts: 10
+
+    initial-backoff: 5000
+
+    max-backoff: 300000
+
+    processing-timeout: 120
+
 
 server:
   port: 5000

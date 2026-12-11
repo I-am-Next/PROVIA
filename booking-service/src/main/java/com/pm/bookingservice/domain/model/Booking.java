@@ -6,8 +6,7 @@ import jakarta.persistence.*;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.util.Objects;
-import java.util.UUID;
+import java.util.*;
 
 @Entity
 @Table(
@@ -86,6 +85,21 @@ public class Booking {
 
     @Column(nullable = false)
     private LocalDateTime scheduledEnd;
+
+    @Column(name = "terminal_at")
+    private Instant terminalAt;
+
+    @ElementCollection
+    @CollectionTable(
+            name = "booking_media_attachments",
+            joinColumns = @JoinColumn(name = "booking_id"),
+            indexes = @Index(
+                    name = "idx_booking_media_attachment_media",
+                    columnList = "media_id"
+            )
+    )
+    @Column(name = "media_id", nullable = false, length = 36)
+    private Set<String> mediaAttachmentIds = new LinkedHashSet<>();
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
@@ -190,6 +204,7 @@ public class Booking {
         );
     }
 
+
     @PrePersist
     private void prePersist() {
 
@@ -203,6 +218,12 @@ public class Booking {
     private void preUpdate() {
 
         updatedAt = Instant.now();
+    }
+
+    private void markTerminal() {
+        if (this.terminalAt == null) {
+            this.terminalAt = Instant.now();
+        }
     }
 
     /*
@@ -308,6 +329,33 @@ public class Booking {
         );
     }
 
+    public void addMediaAttachments(List<UUID> mediaIds) {
+
+        if (mediaIds == null || mediaIds.isEmpty()) {
+            return;
+        }
+
+        if (mediaIds.size() > 10) {
+            throw new IllegalArgumentException(
+                    "Maximum 10 booking attachments allowed"
+            );
+        }
+
+        for (UUID mediaId : mediaIds) {
+            Objects.requireNonNull(mediaId, "Media ID cannot be null");
+            mediaAttachmentIds.add(mediaId.toString());
+        }
+    }
+
+    public boolean hasMediaAttachment(UUID mediaId) {
+        return mediaId != null
+                && mediaAttachmentIds.contains(mediaId.toString());
+    }
+
+    public Set<String> getMediaAttachmentIds() {
+        return Set.copyOf(mediaAttachmentIds);
+    }
+
     /*
      * Getters
      */
@@ -380,6 +428,10 @@ public class Booking {
         return createdAt;
     }
 
+    public Instant getTerminalAt() {
+        return terminalAt;
+    }
+
     public Instant getUpdatedAt() {
         return updatedAt;
     }
@@ -405,6 +457,7 @@ public class Booking {
         requireStatus(BookingStatus.REQUESTED);
 
         status = BookingStatus.REJECTED;
+        markTerminal();
     }
 
     public void quoteSent() {
@@ -429,10 +482,10 @@ public class Booking {
     }
 
     public void quoteRejected() {
-
         requireStatus(BookingStatus.QUOTE_SENT);
 
         status = BookingStatus.QUOTE_REJECTED;
+        markTerminal();
     }
 
     public void paymentCompleted() {
@@ -466,14 +519,13 @@ public class Booking {
     }
 
     public void confirmCompletion() {
-
         requireStatus(BookingStatus.COMPLETED);
 
         status = BookingStatus.COMPLETION_CONFIRMED;
+        markTerminal();
     }
 
     public void cancel() {
-
         requireStatus(
                 BookingStatus.REQUESTED,
                 BookingStatus.AWAITING_QUOTE,
@@ -483,7 +535,19 @@ public class Booking {
 
         status = BookingStatus.CANCELLED;
         cancelledAt = LocalDateTime.now();
+        markTerminal();
     }
+
+
+    public void expire() {
+
+        requireStatus(BookingStatus.REQUESTED);
+
+        status = BookingStatus.EXPIRED;
+
+        markTerminal();
+    }
+
 
     public void update(
             String description,

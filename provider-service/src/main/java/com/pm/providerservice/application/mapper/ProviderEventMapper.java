@@ -1,7 +1,7 @@
 package com.pm.providerservice.application.mapper;
 
 import com.pm.contracts.provider.ProviderCreatedEvent;
-import com.pm.contracts.provider.ProviderUpdatedEvent;
+import com.pm.contracts.provider.ProviderUpdatedEventV2;
 import com.pm.providerservice.domain.ProviderProfile;
 import org.springframework.stereotype.Component;
 
@@ -14,14 +14,13 @@ public class ProviderEventMapper {
     public ProviderCreatedEvent toCreatedEvent(
             ProviderProfile profile
     ) {
-
         return new ProviderCreatedEvent(
                 UUID.randomUUID(),
                 1,
                 Instant.now(),
                 profile.getId(),
                 profile.getAuthUserId(),
-                profile.getBusinessName(),
+                resolveLegacyProviderName(profile),
                 profile.getEmail(),
                 profile.getCategory(),
                 profile.getDescription(),
@@ -31,23 +30,34 @@ public class ProviderEventMapper {
         );
     }
 
-    public ProviderUpdatedEvent toUpdatedEvent(
+    public ProviderUpdatedEventV2 toUpdatedEvent(
             ProviderProfile profile
     ) {
-
-        return new ProviderUpdatedEvent(
+        return new ProviderUpdatedEventV2(
                 UUID.randomUUID(),
-                1,
+                2,
                 Instant.now(),
                 profile.getId(),
                 profile.getAuthUserId(),
-                profile.getBusinessName(),
+                resolveLegacyProviderName(profile),
                 profile.getEmail(),
                 profile.getCategory(),
                 profile.getDescription(),
                 profile.getPhone(),
                 profile.isVerified(),
-                profile.getProfilePhotoMediaId()
+                profile.getProfilePhotoMediaId(),
+                profile.getYearsOfExperience()
         );
+    }
+
+    private String resolveLegacyProviderName(
+            ProviderProfile profile
+    ) {
+        if (profile.getBusinessName() != null
+                && !profile.getBusinessName().isBlank()) {
+            return profile.getBusinessName();
+        }
+
+        return profile.getDisplayName();
     }
 }

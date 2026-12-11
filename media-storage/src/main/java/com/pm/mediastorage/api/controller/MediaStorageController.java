@@ -3,17 +3,23 @@ package com.pm.mediastorage.api.controller;
 import com.pm.mediastorage.api.dto.response.ApiResponse;
 import com.pm.mediastorage.api.dto.response.MediaFileResponse;
 import com.pm.mediastorage.api.dto.response.MediaGalleryResponse;
+import com.pm.mediastorage.api.dto.response.MediaValidationResponse;
+
 import com.pm.mediastorage.application.model.MediaContentResult;
 import com.pm.mediastorage.application.model.MediaDeliveryResult;
+
 import com.pm.mediastorage.domain.model.MediaPage;
+import com.pm.mediastorage.domain.model.MediaVisibility;
 import com.pm.mediastorage.domain.port.in.MediaStorageUseCase;
 import com.pm.mediastorage.domain.port.out.StorageContent;
+
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -22,9 +28,11 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
+
 import org.springframework.web.multipart.MultipartFile;
 
 import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/media")
@@ -166,6 +174,33 @@ public class MediaStorageController {
         );
     }
 
+    @GetMapping("/{mediaId}/validate")
+    public ResponseEntity<ApiResponse<MediaValidationResponse>>
+    validateMedia(
+            @PathVariable String mediaId,
+            @RequestParam com.pm.mediastorage.domain.model.MediaType expectedType,
+            @RequestParam MediaVisibility expectedVisibility
+    ) {
+
+        mediaStorageUseCase.validateMedia(
+                mediaId,
+                expectedType,
+                expectedVisibility
+        );
+
+        MediaValidationResponse response =
+                new MediaValidationResponse(
+                        mediaId,
+                        expectedType,
+                        expectedVisibility,
+                        true
+                );
+
+        return ResponseEntity.ok(
+                ApiResponse.success(response)
+        );
+    }
+
     @GetMapping("/{mediaId}/content")
     public ResponseEntity<Resource>
     getMediaContent(
@@ -214,6 +249,58 @@ public class MediaStorageController {
                 .body(resource);
     }
 
+    @GetMapping("/{mediaId}/bookings/{bookingId}")
+    public ResponseEntity<ApiResponse<MediaFileResponse>> getBookingMedia(
+            @PathVariable String mediaId,
+            @PathVariable UUID bookingId
+    ) {
+
+        MediaDeliveryResult result =
+                mediaStorageUseCase.getBookingMedia(mediaId, bookingId);
+
+        return ResponseEntity.ok(
+                ApiResponse.success(
+                        MediaFileResponse.from(
+                                result.mediaFile(),
+                                result.url()
+                        )
+                )
+        );
+    }
+
+    @GetMapping("/{mediaId}/bookings/{bookingId}/content")
+    public ResponseEntity<Resource> getBookingMediaContent(
+            @PathVariable String mediaId,
+            @PathVariable UUID bookingId
+    ) {
+
+        MediaContentResult result =
+                mediaStorageUseCase.getBookingMediaContent(
+                        mediaId,
+                        bookingId
+                );
+
+        StorageContent content = result.storageContent();
+
+        InputStreamResource resource =
+                new InputStreamResource(content.content());
+
+        return ResponseEntity.ok()
+                .contentType(resolveMediaType(content.contentType()))
+                .contentLength(content.contentLength())
+                .header(
+                        HttpHeaders.CONTENT_DISPOSITION,
+                        ContentDisposition.inline()
+                                .filename(
+                                        result.mediaFile().originalFilename(),
+                                        StandardCharsets.UTF_8
+                                )
+                                .build()
+                                .toString()
+                )
+                .body(resource);
+    }
+
     @DeleteMapping("/{mediaId}")
     public ResponseEntity<ApiResponse<Void>>
     deleteMedia(
@@ -249,5 +336,47 @@ public class MediaStorageController {
 
             return MediaType.APPLICATION_OCTET_STREAM;
         }
+    }
+
+    @PostMapping(
+            value = "/booking-attachments",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE
+    )
+    public ResponseEntity<ApiResponse<MediaFileResponse>>
+    uploadBookingAttachment(
+            @RequestPart("file") MultipartFile file
+    ) {
+        MediaDeliveryResult result =
+                mediaStorageUseCase.uploadBookingAttachment(file);
+
+        return ResponseEntity.ok(
+                ApiResponse.success(
+                        MediaFileResponse.from(
+                                result.mediaFile(),
+                                result.url()
+                        )
+                )
+        );
+    }
+
+    @PostMapping(
+            value = "/chat-attachments",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE
+    )
+    public ResponseEntity<ApiResponse<MediaFileResponse>>
+    uploadChatAttachment(
+            @RequestPart("file") MultipartFile file
+    ) {
+        MediaDeliveryResult result =
+                mediaStorageUseCase.uploadChatAttachment(file);
+
+        return ResponseEntity.ok(
+                ApiResponse.success(
+                        MediaFileResponse.from(
+                                result.mediaFile(),
+                                result.url()
+                        )
+                )
+        );
     }
 }

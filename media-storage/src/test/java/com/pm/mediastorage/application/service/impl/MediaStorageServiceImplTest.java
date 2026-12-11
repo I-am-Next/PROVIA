@@ -1,5 +1,6 @@
 package com.pm.mediastorage.application.service.impl;
 
+import com.pm.mediastorage.application.model.DeliveryType;
 import com.pm.mediastorage.config.StorageProperties;
 import com.pm.mediastorage.domain.model.MediaFile;
 import com.pm.mediastorage.domain.model.MediaType;
@@ -13,6 +14,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.Optional;
 
@@ -199,6 +202,205 @@ class MediaStorageServiceImplTest {
                 MediaType.PORTFOLIO_IMAGE,
                 MediaVisibility.PUBLIC,
                 ownerId,
+                java.time.Instant.now()
+        );
+    }
+
+    @Test
+    void shouldValidateMediaOwnedByAuthenticatedUser() {
+
+        MediaFile mediaFile =
+                createDocumentMediaFile(ownerId);
+
+        when(currentUserPort.getCurrentUserId())
+                .thenReturn(ownerId);
+
+        when(mediaMetadataPort.findById(mediaId))
+                .thenReturn(Optional.of(mediaFile));
+
+        assertDoesNotThrow(() ->
+                mediaStorageService.validateMedia(
+                        mediaId,
+                        MediaType.DOCUMENT,
+                        MediaVisibility.PRIVATE
+                )
+        );
+
+        verify(mediaMetadataPort).findById(mediaId);
+    }
+
+    @Test
+    void shouldRejectMediaOwnedByAnotherUser() {
+
+        MediaFile mediaFile =
+                createDocumentMediaFile("another-user");
+
+        when(currentUserPort.getCurrentUserId())
+                .thenReturn(ownerId);
+
+        when(mediaMetadataPort.findById(mediaId))
+                .thenReturn(Optional.of(mediaFile));
+
+        assertThrows(
+                RuntimeException.class,
+                () -> mediaStorageService.validateMedia(
+                        mediaId,
+                        MediaType.DOCUMENT,
+                        MediaVisibility.PRIVATE
+                )
+        );
+    }
+
+    @Test
+    void shouldRejectMediaWithWrongExpectedType() {
+
+        MediaFile mediaFile =
+                createDocumentMediaFile(ownerId);
+
+        when(currentUserPort.getCurrentUserId())
+                .thenReturn(ownerId);
+
+        when(mediaMetadataPort.findById(mediaId))
+                .thenReturn(Optional.of(mediaFile));
+
+        assertThrows(
+                RuntimeException.class,
+                () -> mediaStorageService.validateMedia(
+                        mediaId,
+                        MediaType.PROFILE_PHOTO,
+                        MediaVisibility.PRIVATE
+                )
+        );
+    }
+
+    @Test
+    void shouldRejectMediaWithWrongExpectedVisibility() {
+
+        MediaFile mediaFile =
+                createDocumentMediaFile(ownerId);
+
+        when(currentUserPort.getCurrentUserId())
+                .thenReturn(ownerId);
+
+        when(mediaMetadataPort.findById(mediaId))
+                .thenReturn(Optional.of(mediaFile));
+
+        assertThrows(
+                RuntimeException.class,
+                () -> mediaStorageService.validateMedia(
+                        mediaId,
+                        MediaType.DOCUMENT,
+                        MediaVisibility.PUBLIC
+                )
+        );
+    }
+
+    @Test
+    void shouldRejectValidationWhenMediaDoesNotExist() {
+
+        when(currentUserPort.getCurrentUserId())
+                .thenReturn(ownerId);
+
+        when(mediaMetadataPort.findById(mediaId))
+                .thenReturn(Optional.empty());
+
+        assertThrows(
+                RuntimeException.class,
+                () -> mediaStorageService.validateMedia(
+                        mediaId,
+                        MediaType.DOCUMENT,
+                        MediaVisibility.PRIVATE
+                )
+        );
+    }
+
+    @Test
+    void shouldRejectValidationWhenExpectedTypeIsMissing() {
+
+        assertThrows(
+                RuntimeException.class,
+                () -> mediaStorageService.validateMedia(
+                        mediaId,
+                        null,
+                        MediaVisibility.PRIVATE
+                )
+        );
+
+        verifyNoInteractions(mediaMetadataPort);
+    }
+
+    @Test
+    void shouldRejectValidationWhenExpectedVisibilityIsMissing() {
+
+        assertThrows(
+                RuntimeException.class,
+                () -> mediaStorageService.validateMedia(
+                        mediaId,
+                        MediaType.DOCUMENT,
+                        null
+                )
+        );
+
+        verifyNoInteractions(mediaMetadataPort);
+    }
+
+    @Test
+    void shouldNotReturnPrivateMediaMetadataToAnotherUser() {
+
+        MediaFile mediaFile =
+                createDocumentMediaFile("another-user");
+
+        when(currentUserPort.getCurrentUserId())
+                .thenReturn(ownerId);
+
+        when(mediaMetadataPort.findById(mediaId))
+                .thenReturn(Optional.of(mediaFile));
+
+        assertThrows(
+                RuntimeException.class,
+                () -> mediaStorageService.getMedia(mediaId)
+        );
+    }
+
+    @Test
+    void shouldAllowOwnerToRetrievePrivateMediaMetadata() {
+
+        MediaFile mediaFile =
+                createDocumentMediaFile(ownerId);
+
+        when(currentUserPort.getCurrentUserId())
+                .thenReturn(ownerId);
+
+        when(mediaMetadataPort.findById(mediaId))
+                .thenReturn(Optional.of(mediaFile));
+
+        var result =
+                mediaStorageService.getMedia(mediaId);
+
+        assertEquals(
+                mediaId,
+                result.mediaFile().id()
+        );
+
+        assertEquals(
+                DeliveryType.STREAM,
+                result.deliveryType()
+        );
+    }
+
+    private MediaFile createDocumentMediaFile(
+            String mediaOwnerId
+    ) {
+
+        return new MediaFile(
+                mediaId,
+                "documents/" + mediaOwnerId + "/" + mediaId + ".pdf",
+                "qualification.pdf",
+                "application/pdf",
+                1024L,
+                MediaType.DOCUMENT,
+                MediaVisibility.PRIVATE,
+                mediaOwnerId,
                 java.time.Instant.now()
         );
     }

@@ -47,6 +47,19 @@ notification:
     publish-delay: ${NOTIFICATION_OUTBOX_PUBLISH_DELAY:5000}
     claim-timeout-seconds: ${NOTIFICATION_OUTBOX_CLAIM_TIMEOUT_SECONDS:300}
 
+  admin-invitation:
+    encryption-key: ${ADMIN_INVITATION_DELIVERY_ENCRYPTION_KEY:}
+    frontend-base-url: ${ADMIN_INVITATION_FRONTEND_BASE_URL:http://localhost:3000}
+    acceptance-path: ${ADMIN_INVITATION_ACCEPTANCE_PATH:/admin/accept-invitation}
+
+    delivery:
+      publish-delay: ${ADMIN_INVITATION_DELIVERY_DELAY:5000}
+      batch-size: ${ADMIN_INVITATION_DELIVERY_BATCH_SIZE:20}
+      claim-timeout-seconds: ${ADMIN_INVITATION_DELIVERY_CLAIM_TIMEOUT:300}
+      max-attempts: ${ADMIN_INVITATION_DELIVERY_MAX_ATTEMPTS:8}
+      initial-retry-delay-seconds: ${ADMIN_INVITATION_DELIVERY_RETRY_DELAY:30}
+
+
   kafka:
     bookings: booking-events
     payments: payment-events
@@ -57,6 +70,50 @@ notification:
     chats: chat-events
     system: system-events
     admin: admin-events
+    user-email-verification: user-email-verification
+    user-password-reset: ${NOTIFICATION_USER_PASSWORD_RESET_TOPIC:user-password-reset}
+
+  password-reset-email:
+    encryption-key: ${USER_PASSWORD_RESET_ENCRYPTION_KEY:}
+    frontend-base-url: ${PASSWORD_RESET_FRONTEND_BASE_URL:http://localhost:3000}
+    reset-path: ${PASSWORD_RESET_FRONTEND_PATH:/reset-password}
+    delivery:
+      publish-delay: ${PASSWORD_RESET_DELIVERY_DELAY:5000}
+      batch-size: ${PASSWORD_RESET_DELIVERY_BATCH_SIZE:20}
+      claim-timeout-seconds: ${PASSWORD_RESET_DELIVERY_CLAIM_TIMEOUT:300}
+      max-attempts: ${PASSWORD_RESET_DELIVERY_MAX_ATTEMPTS:8}
+      initial-retry-delay-seconds: ${PASSWORD_RESET_DELIVERY_RETRY_DELAY:30}
+
+  email:
+    enabled: ${EMAIL_DELIVERY_ENABLED:false}
+    from-address: ${SES_FROM_EMAIL:}
+    smtp-host: ${SES_SMTP_HOST:email-smtp.eu-north-1.amazonaws.com}
+    smtp-port: ${SES_SMTP_PORT:465}
+    username: ${SES_SMTP_USERNAME:}
+    password: ${SES_SMTP_PASSWORD:}
+    connection-timeout: ${SES_SMTP_CONNECTION_TIMEOUT:10000}
+    timeout: ${SES_SMTP_TIMEOUT:10000}
+    write-timeout: ${SES_SMTP_WRITE_TIMEOUT:10000}
+    properties:
+      mail:
+        smtp:
+          auth: true
+          ssl:
+            enable: true
+            checkserveridentity: true
+          starttls:
+            enable: false
+
+  user-email-verification:
+    encryption-key: ${USER_EMAIL_VERIFICATION_ENCRYPTION_KEY:}
+    frontend-base-url: ${FRONTEND_BASE_URL:http://localhost:3000}
+    verification-path: ${EMAIL_VERIFICATION_PATH:/verify-email}
+    delivery:
+      publish-delay: ${USER_VERIFICATION_DELIVERY_DELAY:5000}
+      batch-size: ${USER_VERIFICATION_DELIVERY_BATCH_SIZE:20}
+      claim-timeout-seconds: ${USER_VERIFICATION_DELIVERY_CLAIM_TIMEOUT:300}
+      max-attempts: ${USER_VERIFICATION_DELIVERY_MAX_ATTEMPTS:8}
+      initial-retry-delay-seconds: ${USER_VERIFICATION_DELIVERY_RETRY_DELAY:30}
 
 services:
   user-service:

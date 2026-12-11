@@ -10,11 +10,13 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.stream.Collectors;
 
@@ -45,6 +47,37 @@ public class GlobalExceptionHandler {
 
             return ResponseEntity
                     .badRequest()
+                    .body(error);
+      }
+
+      @ExceptionHandler(ResponseStatusException.class)
+      public ResponseEntity<ApiErrorResponse> handleResponseStatusException(
+              ResponseStatusException ex,
+              HttpServletRequest request
+      ) {
+
+            HttpStatusCode status = ex.getStatusCode();
+
+            HttpStatus resolvedStatus =
+                    HttpStatus.resolve(status.value());
+
+            String errorCode = resolvedStatus != null
+                    ? resolvedStatus.name()
+                    : "REQUEST_REJECTED";
+
+            String message = ex.getReason() != null
+                    ? ex.getReason()
+                    : "The request could not be processed.";
+
+            ApiErrorResponse error = new ApiErrorResponse(
+                    status.value(),
+                    errorCode,
+                    message,
+                    request.getRequestURI()
+            );
+
+            return ResponseEntity
+                    .status(status)
                     .body(error);
       }
 

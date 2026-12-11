@@ -4,6 +4,7 @@ public enum BookingStatus {
 
     REQUESTED,
     REJECTED,
+    EXPIRED,
 
     AWAITING_QUOTE,
     QUOTE_SENT,
@@ -62,4 +63,7 @@ public enum BookingStatus {
         return this == REQUESTED;
     }
 
+    public boolean isExpired() {
+        return this == EXPIRED;
+    }
 }

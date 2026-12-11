@@ -14,12 +14,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 @Service
 @Transactional
-public class CreateServiceItemService
-        implements CreateServiceUseCase {
+public class CreateServiceItemService implements CreateServiceUseCase {
 
     private final ServiceItemRepository serviceRepository;
     private final ServiceCategoryRepository categoryRepository;
@@ -39,33 +39,23 @@ public class CreateServiceItemService
     public ServiceItemResponse createService(
             CreateServiceRequest request
     ) {
-
         ServiceCategory category =
-                categoryRepository.findById(request.categoryId())
+                categoryRepository.findActiveById(request.categoryId())
                         .orElseThrow(
                                 () -> new CategoryNotFoundException(
                                         request.categoryId()
                                 )
                         );
 
-        /*
-         * Keep the existing ServiceItem creation mechanism
-         * from your domain model here.
-         *
-         * If your ServiceItem constructor is private, use
-         * the existing factory method from ServiceItem.
-         */
-        ServiceItem serviceItem =
-                ServiceItem.create(
-                        request.name(),
-                        request.description(),
-                        request.categoryId()
-                );
+        ServiceItem serviceItem = ServiceItem.create(
+                request.name(),
+                request.description(),
+                request.categoryId()
+        );
 
-        ServiceItem saved =
-                serviceRepository.save(serviceItem);
+        ServiceItem saved = serviceRepository.save(serviceItem);
 
-        ServiceItemCreatedEvent event =
+        eventPublisher.publish(
                 new ServiceItemCreatedEvent(
                         UUID.randomUUID(),
                         1,
@@ -75,9 +65,8 @@ public class CreateServiceItemService
                         saved.getName(),
                         saved.getDescription(),
                         saved.isActive()
-                );
-
-        eventPublisher.publish(event);
+                )
+        );
 
         return new ServiceItemResponse(
                 saved.getId(),
@@ -85,7 +74,9 @@ public class CreateServiceItemService
                 saved.getDescription(),
                 saved.getCategoryId(),
                 category.getName(),
-                saved.isActive()
+                saved.isActive(),
+                com.pm.contracts.catalog.ServiceQualificationRuleType.ANY,
+                List.of()
         );
     }
 }

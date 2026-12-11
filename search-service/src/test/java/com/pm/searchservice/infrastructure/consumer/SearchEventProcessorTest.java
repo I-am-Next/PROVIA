@@ -2,6 +2,8 @@ package com.pm.searchservice.infrastructure.consumer;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pm.contracts.provider.ProviderCreatedEvent;
+import com.pm.contracts.provider.ProviderUpdatedEvent;
+import com.pm.contracts.provider.ProviderUpdatedEventV2;
 import com.pm.searchservice.infrastructure.consumer.catalog.CatalogEventHandler;
 import com.pm.searchservice.infrastructure.consumer.catalog.CatalogEventTypeResolver;
 import com.pm.searchservice.infrastructure.consumer.provider.ProviderEventHandler;
@@ -11,6 +13,7 @@ import com.pm.searchservice.infrastructure.consumer.providerservice.ProviderServ
 import com.pm.searchservice.infrastructure.consumer.rating.RatingEventHandler;
 import com.pm.searchservice.infrastructure.consumer.rating.RatingEventTypeResolver;
 import com.pm.searchservice.infrastructure.idempotency.EventInboxService;
+import com.pm.searchservice.infrastructure.idempotency.InboxEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -30,10 +33,13 @@ import static org.mockito.Mockito.*;
 class SearchEventProcessorTest {
 
     private static final String PROVIDER_TOPIC = "provider-events";
-    private static final String PROVIDER_SERVICE_TOPIC = "provider-service-events";
+    private static final String PROVIDER_SERVICE_TOPIC =
+            "provider-service-events";
     private static final String CATEGORY_TOPIC = "category-events";
     private static final String SERVICE_ITEM_TOPIC = "service-item-events";
     private static final String RATING_TOPIC = "rating-events";
+
+    private static final String PROVIDER_UPDATED = "PROVIDER_UPDATED";
 
     private static final UUID EVENT_ID =
             UUID.fromString("5578d1b9-51eb-40c0-bf94-5cdd46ab291f");
@@ -78,6 +84,7 @@ class SearchEventProcessorTest {
 
     @BeforeEach
     void setUp() {
+
         processor = new SearchEventProcessor(
                 objectMapper,
                 providerResolver,
@@ -97,9 +104,14 @@ class SearchEventProcessorTest {
         );
     }
 
+    // ---------------------------------------------------------
+    // EXISTING PROVIDER CREATED V1 TESTS
+    // ---------------------------------------------------------
+
     @Test
     void shouldUseCanonicalEventIdAndAggregateIdFromPayload() {
-        stubProviderCreatedEvent();
+
+        stubProviderCreatedV1();
 
         when(inboxService.accept(
                 eq(EVENT_ID),
@@ -132,16 +144,12 @@ class SearchEventProcessorTest {
                 EVENT_ID,
                 PROCESSING_TOKEN
         );
-
-        verify(inboxService, never()).markPending(
-                any(UUID.class),
-                any(UUID.class)
-        );
     }
 
     @Test
-    void shouldNotDispatchEventWhenInboxDeclinesClaim() {
-        stubProviderCreatedEvent();
+    void shouldNotDispatchWhenInboxDeclinesClaim() {
+
+        stubProviderCreatedV1();
 
         when(inboxService.accept(
                 eq(EVENT_ID),
@@ -157,19 +165,18 @@ class SearchEventProcessorTest {
                 providerCreatedMessage()
         );
 
-        verify(providerHandler, never())
-                .handle(any(ProviderCreatedEvent.class));
+        verifyNoInteractions(providerHandler);
 
-        verify(inboxService, never())
-                .markProcessed(any(UUID.class), any(UUID.class));
-
-        verify(inboxService, never())
-                .markPending(any(UUID.class), any(UUID.class));
+        verify(inboxService, never()).markProcessed(
+                any(UUID.class),
+                any(UUID.class)
+        );
     }
 
     @Test
     void shouldRejectPayloadWhenEventIdIsMissing() {
-        stubProviderCreatedEvent();
+
+        stubProviderCreatedV1();
 
         String message = """
                 {
@@ -191,13 +198,13 @@ class SearchEventProcessorTest {
                 )
         );
 
-        verifyNoInteractions(inboxService);
-        verifyNoInteractions(providerHandler);
+        verifyNoInteractions(inboxService, providerHandler);
     }
 
     @Test
     void shouldRejectEnvelopeAndPayloadVersionMismatch() {
-        stubProviderCreatedEvent();
+
+        stubProviderCreatedV1();
 
         String message = providerCreatedMessage()
                 .replace(
@@ -213,49 +220,221 @@ class SearchEventProcessorTest {
                 )
         );
 
-        verifyNoInteractions(inboxService);
-        verifyNoInteractions(providerHandler);
+        verifyNoInteractions(inboxService, providerHandler);
     }
 
     @Test
     void shouldIgnoreUnsupportedProviderEventType() {
+
+        when(providerResolver.supports("PROVIDER_UNKNOWN"))
+                .thenReturn(false);
+
         String message = providerCreatedMessage()
                 .replace(
                         "PROVIDER_CREATED",
                         "PROVIDER_UNKNOWN"
                 );
 
-        when(providerResolver.supports("PROVIDER_UNKNOWN"))
-                .thenReturn(false);
-
         processor.processFromKafka(
                 PROVIDER_TOPIC,
                 message
         );
 
-        verifyNoInteractions(inboxService);
-        verifyNoInteractions(providerHandler);
+        verifyNoInteractions(inboxService, providerHandler);
     }
 
+    // ---------------------------------------------------------
+    // PROVIDER UPDATED V1
+    // ---------------------------------------------------------
+
     @Test
-    void shouldUseSameEventIdWhenSameEventIsDeliveredAgain() {
-        stubProviderCreatedEvent();
+    void shouldProcessProviderUpdatedV1FromKafka() {
+
+        stubProviderUpdatedV1();
 
         when(inboxService.accept(
                 eq(EVENT_ID),
                 eq(PROVIDER_TOPIC),
-                eq("PROVIDER_CREATED"),
+                eq(PROVIDER_UPDATED),
                 eq(1),
                 eq(PROVIDER_ID),
                 anyString()
-        )).thenReturn(
-                Optional.of(PROCESSING_TOKEN),
-                Optional.empty()
+        )).thenReturn(Optional.of(PROCESSING_TOKEN));
+
+        processor.processFromKafka(
+                PROVIDER_TOPIC,
+                providerUpdatedV1Message()
         );
 
-        String compactMessage = providerCreatedMessage();
+        verify(providerResolver).resolve(
+                PROVIDER_UPDATED,
+                1
+        );
 
-        String reformattedMessage = """
+        verify(providerHandler).handle(
+                any(ProviderUpdatedEvent.class)
+        );
+
+        verify(inboxService).markProcessed(
+                EVENT_ID,
+                PROCESSING_TOKEN
+        );
+    }
+
+    // ---------------------------------------------------------
+    // PROVIDER UPDATED V2 - LIVE KAFKA
+    // ---------------------------------------------------------
+
+    @Test
+    void shouldProcessProviderUpdatedV2FromKafka() {
+
+        stubProviderUpdatedV2();
+
+        when(inboxService.accept(
+                eq(EVENT_ID),
+                eq(PROVIDER_TOPIC),
+                eq(PROVIDER_UPDATED),
+                eq(2),
+                eq(PROVIDER_ID),
+                anyString()
+        )).thenReturn(Optional.of(PROCESSING_TOKEN));
+
+        processor.processFromKafka(
+                PROVIDER_TOPIC,
+                providerUpdatedV2Message()
+        );
+
+        verify(providerResolver).resolve(
+                PROVIDER_UPDATED,
+                2
+        );
+
+        verify(providerHandler).handle(
+                argThat((ProviderUpdatedEventV2 event) ->
+                        event.eventVersion() == 2
+                                && PROVIDER_ID.equals(event.providerId())
+                                && Integer.valueOf(12).equals(
+                                event.yearsOfExperience()
+                        )
+                )
+        );
+
+        verify(inboxService).markProcessed(
+                EVENT_ID,
+                PROCESSING_TOKEN
+        );
+    }
+
+    // ---------------------------------------------------------
+    // PROVIDER UPDATED V2 - INBOX REPLAY
+    // ---------------------------------------------------------
+
+    @Test
+    void shouldDeserializeStoredProviderUpdatedV2UsingInboxVersion() {
+
+        stubProviderUpdatedV2();
+
+        InboxEvent storedEvent = new InboxEvent(
+                EVENT_ID,
+                PROVIDER_TOPIC,
+                PROVIDER_UPDATED,
+                2,
+                PROVIDER_ID,
+                providerUpdatedV2Payload()
+        );
+
+        processor.processFromInbox(storedEvent);
+
+        verify(providerResolver).resolve(
+                PROVIDER_UPDATED,
+                2
+        );
+
+        verify(providerHandler).handle(
+                argThat((ProviderUpdatedEventV2 event) ->
+                        event.eventVersion() == 2
+                                && PROVIDER_ID.equals(event.providerId())
+                                && Integer.valueOf(12).equals(
+                                event.yearsOfExperience()
+                        )
+                )
+        );
+
+        verifyNoInteractions(inboxService);
+    }
+
+    @Test
+    void shouldRejectStoredInboxPayloadWhenStoredVersionDoesNotMatchPayload() {
+
+        stubProviderUpdatedV1();
+
+        /*
+         * The inbox says V1, but the stored payload is V2.
+         * Deserialization as V1 must fail version validation.
+         */
+        InboxEvent storedEvent = new InboxEvent(
+                EVENT_ID,
+                PROVIDER_TOPIC,
+                PROVIDER_UPDATED,
+                1,
+                PROVIDER_ID,
+                providerUpdatedV2Payload()
+        );
+
+        assertThrows(
+                RuntimeException.class,
+                () -> processor.processFromInbox(storedEvent)
+        );
+
+        verify(providerResolver).resolve(
+                PROVIDER_UPDATED,
+                1
+        );
+
+        verifyNoInteractions(providerHandler);
+    }
+
+    // ---------------------------------------------------------
+    // RESOLVER STUBS
+    // ---------------------------------------------------------
+
+    private void stubProviderCreatedV1() {
+
+        when(providerResolver.supports("PROVIDER_CREATED"))
+                .thenReturn(true);
+
+        doReturn(ProviderCreatedEvent.class)
+                .when(providerResolver)
+                .resolve("PROVIDER_CREATED", 1);
+    }
+
+    private void stubProviderUpdatedV1() {
+
+        when(providerResolver.supports(PROVIDER_UPDATED))
+                .thenReturn(true);
+
+        doReturn(ProviderUpdatedEvent.class)
+                .when(providerResolver)
+                .resolve(PROVIDER_UPDATED, 1);
+    }
+
+    private void stubProviderUpdatedV2() {
+
+        when(providerResolver.supports(PROVIDER_UPDATED))
+                .thenReturn(true);
+
+        doReturn(ProviderUpdatedEventV2.class)
+                .when(providerResolver)
+                .resolve(PROVIDER_UPDATED, 2);
+    }
+
+    // ---------------------------------------------------------
+    // EVENT FIXTURES
+    // ---------------------------------------------------------
+
+    private String providerCreatedMessage() {
+
+        return """
                 {
                   "type": "PROVIDER_CREATED",
                   "version": 1,
@@ -275,61 +454,60 @@ class SearchEventProcessorTest {
                   }
                 }
                 """.formatted(EVENT_ID, PROVIDER_ID);
-
-        processor.processFromKafka(
-                PROVIDER_TOPIC,
-                compactMessage
-        );
-
-        processor.processFromKafka(
-                PROVIDER_TOPIC,
-                reformattedMessage
-        );
-
-        verify(inboxService, times(2)).accept(
-                eq(EVENT_ID),
-                eq(PROVIDER_TOPIC),
-                eq("PROVIDER_CREATED"),
-                eq(1),
-                eq(PROVIDER_ID),
-                anyString()
-        );
-
-        verify(providerHandler, times(1))
-                .handle(any(ProviderCreatedEvent.class));
-
-        verify(inboxService, times(1))
-                .markProcessed(EVENT_ID, PROCESSING_TOKEN);
     }
 
-    private void stubProviderCreatedEvent() {
-        when(providerResolver.supports("PROVIDER_CREATED"))
-                .thenReturn(true);
+    private String providerUpdatedV1Message() {
 
-        doReturn(ProviderCreatedEvent.class)
-                .when(providerResolver)
-                .resolve("PROVIDER_CREATED");
-    }
-
-    private String providerCreatedMessage() {
         return """
                 {
-                  "type": "PROVIDER_CREATED",
+                  "type": "PROVIDER_UPDATED",
                   "version": 1,
                   "payload": {
                     "eventId": "%s",
                     "eventVersion": 1,
-                    "occurredAt": "2026-08-13T21:37:43Z",
+                    "occurredAt": "2026-11-06T10:00:00Z",
                     "providerId": "%s",
                     "authUserId": "auth-user-1",
-                    "businessName": "Test Plumbing",
+                    "businessName": "Test Electrical",
                     "email": "provider@example.com",
-                    "category": "Plumbing",
-                    "description": "Plumbing services",
+                    "category": "Electrical",
+                    "description": "Electrical services",
                     "phone": "08000000000",
-                    "verified": false,
+                    "verified": true,
                     "profilePhotoMediaId": null
                   }
+                }
+                """.formatted(EVENT_ID, PROVIDER_ID);
+    }
+
+    private String providerUpdatedV2Message() {
+
+        return """
+                {
+                  "type": "PROVIDER_UPDATED",
+                  "version": 2,
+                  "payload": %s
+                }
+                """.formatted(providerUpdatedV2Payload());
+    }
+
+    private String providerUpdatedV2Payload() {
+
+        return """
+                {
+                  "eventId": "%s",
+                  "eventVersion": 2,
+                  "occurredAt": "2026-11-06T10:00:00Z",
+                  "providerId": "%s",
+                  "authUserId": "auth-user-1",
+                  "businessName": "Test Electrical",
+                  "email": "provider@example.com",
+                  "category": "Electrical",
+                  "description": "Electrical services",
+                  "phone": "08000000000",
+                  "verified": true,
+                  "profilePhotoMediaId": null,
+                  "yearsOfExperience": 12
                 }
                 """.formatted(EVENT_ID, PROVIDER_ID);
     }

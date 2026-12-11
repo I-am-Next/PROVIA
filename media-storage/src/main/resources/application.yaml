@@ -24,6 +24,16 @@ spring:
     baseline-version: 1
     clean-disabled: true
 
+services:
+  booking:
+    base-url: ${BOOKING_SERVICE_URL:http://localhost:4001}
+    internal-service-key: ${INTERNAL_SERVICE_KEY}
+
+media:
+  admin:
+    internal-secret: ${MEDIA_ADMIN_INTERNAL_SECRET}
+
+
 server:
   port: 4011
 
@@ -42,6 +52,8 @@ storage:
     initialize-bucket: ${STORAGE_S3_INITIALIZE_BUCKET:false}
     profile-photos-prefix: ${STORAGE_S3_PROFILE_PHOTOS_PREFIX:profile-photos}
     documents-prefix: ${STORAGE_S3_DOCUMENTS_PREFIX:documents}
+    booking-attachments-prefix: ${STORAGE_S3_BOOKING_ATTACHMENTS_PREFIX:booking-attachments}
+    chat-attachments-prefix: ${STORAGE_S3_CHAT_ATTACHMENTS_PREFIX:chat-attachments}
 
   profile-photo:
     max-size-bytes: 5242880
@@ -54,3 +66,17 @@ storage:
     max-size-bytes: 20971520
     allowed-content-types:
       - application/pdf
+
+  booking-attachment:
+    max-size-bytes: 10485760
+    allowed-content-types:
+      - image/jpeg
+      - image/png
+      - image/webp
+
+  chat-attachment:
+    max-size-bytes: 10485760
+    allowed-content-types:
+      - image/jpeg
+      - image/png
+      - image/webp

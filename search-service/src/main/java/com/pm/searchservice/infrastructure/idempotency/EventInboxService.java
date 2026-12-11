@@ -2,6 +2,7 @@ package com.pm.searchservice.infrastructure.idempotency;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -14,14 +15,43 @@ public class EventInboxService {
     private static final Logger log =
             LoggerFactory.getLogger(EventInboxService.class);
 
-    private static final int PROCESSING_TIMEOUT_SECONDS = 120;
-
     private final InboxEventRepository repository;
 
+    private final int processingTimeoutSeconds;
+    private final int maxAttempts;
+    private final long initialBackoffMillis;
+    private final long maxBackoffMillis;
+
     public EventInboxService(
-            InboxEventRepository repository
+            InboxEventRepository repository,
+
+            @Value("${search.inbox.processing-timeout:120}")
+            int processingTimeoutSeconds,
+
+            @Value("${search.inbox.max-attempts:10}")
+            int maxAttempts,
+
+            @Value("${search.inbox.initial-backoff:5000}")
+            long initialBackoffMillis,
+
+            @Value("${search.inbox.max-backoff:300000}")
+            long maxBackoffMillis
     ) {
         this.repository = repository;
+        this.processingTimeoutSeconds = processingTimeoutSeconds;
+        this.maxAttempts = maxAttempts;
+        this.initialBackoffMillis = initialBackoffMillis;
+        this.maxBackoffMillis = maxBackoffMillis;
+
+        if (processingTimeoutSeconds <= 0
+                || maxAttempts <= 0
+                || initialBackoffMillis <= 0
+                || maxBackoffMillis < initialBackoffMillis) {
+
+            throw new IllegalArgumentException(
+                    "Invalid Search inbox retry configuration"
+            );
+        }
     }
 
     @Transactional
@@ -33,6 +63,7 @@ public class EventInboxService {
             UUID aggregateId,
             String payload
     ) {
+
         int inserted = repository.insertIfAbsent(
                 eventId,
                 topic,
@@ -67,29 +98,25 @@ public class EventInboxService {
         int claimed = repository.claim(
                 eventId,
                 processingToken,
-                PROCESSING_TIMEOUT_SECONDS
+                maxAttempts
         );
 
         if (claimed != 1) {
-            log.warn(
-                    "Inbox event claim unsuccessful. topic={}, eventType={}, " +
-                            "eventId={}, aggregateId={}",
+            log.info(
+                    "Inbox event not eligible for processing. " +
+                            "topic={}, eventType={}, eventId={}",
                     topic,
                     eventType,
-                    eventId,
-                    aggregateId
+                    eventId
             );
 
             return Optional.empty();
         }
 
         log.info(
-                "Inbox event claimed. topic={}, eventType={}, " +
-                        "eventId={}, aggregateId={}",
-                topic,
-                eventType,
+                "Inbox event claimed. eventId={}, attemptLimit={}",
                 eventId,
-                aggregateId
+                maxAttempts
         );
 
         return Optional.of(processingToken);
@@ -100,17 +127,13 @@ public class EventInboxService {
             UUID eventId,
             UUID processingToken
     ) {
+
         int updated = repository.markProcessed(
                 eventId,
                 processingToken
         );
 
         if (updated != 1) {
-            log.error(
-                    "Failed to mark inbox event as processed. eventId={}",
-                    eventId
-            );
-
             throw new IllegalStateException(
                     "Unable to mark inbox event as processed: "
                             + eventId
@@ -124,49 +147,76 @@ public class EventInboxService {
     }
 
     @Transactional
-    public void markPending(
+    public void markFailed(
             UUID eventId,
-            UUID processingToken
+            UUID processingToken,
+            String errorMessage
     ) {
-        int updated = repository.markPending(
+
+        String safeError = sanitizeError(errorMessage);
+
+        int updated = repository.markFailed(
                 eventId,
-                processingToken
+                processingToken,
+                safeError,
+                maxAttempts,
+                initialBackoffMillis,
+                maxBackoffMillis
         );
 
         if (updated != 1) {
             log.error(
-                    "Failed to return inbox event to pending. eventId={}",
+                    "Failed to record inbox processing failure. " +
+                            "eventId={}",
                     eventId
             );
 
             throw new IllegalStateException(
-                    "Unable to return inbox event to pending: "
-                            + eventId
+                    "Unable to record inbox failure: " + eventId
             );
         }
 
         log.warn(
-                "Inbox event returned to PENDING after processing failure. " +
-                        "eventId={}",
-                eventId
+                "Inbox failure recorded. eventId={}, maxAttempts={}, error={}",
+                eventId,
+                maxAttempts,
+                safeError
+        );
+    }
+
+    /*
+     * Retained for compatibility with existing callers.
+     * New processing code should use markFailed().
+     */
+    @Transactional
+    @Deprecated
+    public void markPending(
+            UUID eventId,
+            UUID processingToken
+    ) {
+        markFailed(
+                eventId,
+                processingToken,
+                "Processing failed without a recorded exception message"
         );
     }
 
     @Transactional
     public void requeueStaleProcessing() {
+
         int recovered = repository.requeueStaleProcessing(
-                PROCESSING_TIMEOUT_SECONDS
+                processingTimeoutSeconds,
+                maxAttempts,
+                initialBackoffMillis,
+                maxBackoffMillis
         );
 
         if (recovered > 0) {
             log.warn(
-                    "Recovered stale inbox events. count={}, timeoutSeconds={}",
+                    "Recovered stale inbox events. count={}, " +
+                            "processingTimeoutSeconds={}",
                     recovered,
-                    PROCESSING_TIMEOUT_SECONDS
-            );
-        } else {
-            log.debug(
-                    "No stale inbox events required recovery."
+                    processingTimeoutSeconds
             );
         }
     }
@@ -175,20 +225,16 @@ public class EventInboxService {
     public Optional<UUID> claimForReplay(
             UUID eventId
     ) {
+
         UUID processingToken = UUID.randomUUID();
 
         int claimed = repository.claim(
                 eventId,
                 processingToken,
-                PROCESSING_TIMEOUT_SECONDS
+                maxAttempts
         );
 
         if (claimed != 1) {
-            log.warn(
-                    "Inbox event could not be claimed for replay. eventId={}",
-                    eventId
-            );
-
             return Optional.empty();
         }
 
@@ -198,5 +244,20 @@ public class EventInboxService {
         );
 
         return Optional.of(processingToken);
+    }
+
+    private String sanitizeError(String errorMessage) {
+
+        if (errorMessage == null || errorMessage.isBlank()) {
+            return "Unknown processing failure";
+        }
+
+        String error = errorMessage.trim();
+
+        if (error.length() > 2000) {
+            return error.substring(0, 2000);
+        }
+
+        return error;
     }
 }
